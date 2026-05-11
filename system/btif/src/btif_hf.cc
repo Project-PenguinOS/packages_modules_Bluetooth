@@ -78,6 +78,20 @@ constexpr char kBtmLogTag[] = "HFP";
 bool isScoManagedByAudio = true;
 
 extern bool is_hf_client_device_connected();
+
+/*
+ * btif_hf_connect_ag_audio_jni is defined in com_android_bluetooth_hfp.cpp
+ * (JNI layer). Declare it as a weak symbol so that test binaries that link
+ * libbtif without libbluetooth_jni still link successfully. The weak fallback
+ * is a no-op; the real definition in the JNI layer overrides it at runtime.
+ */
+__attribute__((weak)) void btif_hf_connect_ag_audio_jni(RawAddress bd_addr) {
+  /* log:: is not available at global scope — use fprintf for this fallback. */
+  fprintf(stderr,
+          "btif_hf_connect_ag_audio_jni: JNI layer not linked, "
+          "dual-role AG SCO routing skipped\n");
+}
+
 namespace bluetooth::headset {
 
 /*******************************************************************************
@@ -1003,6 +1017,7 @@ public:
   BtStatus Connect(RawAddress bd_addr) override;
   BtStatus Disconnect(const RawAddress bd_addr) override;
   BtStatus ConnectAudio(const RawAddress bd_addr, int disabled_codecs) override;
+  BtStatus ConnectAgClientAudio(const RawAddress bd_addr) override;
   BtStatus DisconnectAudio(const RawAddress bd_addr) override;
   BtStatus isNoiseReductionSupported(const RawAddress bd_addr) override;
   BtStatus isVoiceRecognitionSupported(const RawAddress bd_addr) override;
@@ -1085,6 +1100,45 @@ BtStatus HeadsetInterface::Disconnect(const RawAddress bd_addr) {
   return BtifStatus();
 }
 
+/*******************************************************************************
+ *
+ * Function         HeadsetInterface::ConnectAgClientAudio
+ *
+ * Description      Opens AG-side SCO directly for the dual-role (AG + HF-Client)
+ *                  scenario. Called by BluetoothAgClientService via
+ *                  connectAgClientAudioNative() in com_android_bluetooth_hfp.cpp.
+ *                  Bypasses the dual-role check in ConnectAudio() entirely,
+ *                  so there is no re-entry and no infinite loop.
+ *
+ * Returns          BtStatus
+ *
+ ******************************************************************************/
+BtStatus HeadsetInterface::ConnectAgClientAudio(const RawAddress bd_addr) {
+  CHECK_BTHF_INIT();
+  int idx = btif_hf_idx_by_bdaddr(bd_addr);
+  if ((idx < 0) || (idx >= BTA_AG_MAX_NUM_CLIENTS)) {
+    log::error("ConnectAgClientAudio: Invalid index {}", idx);
+    return BtifStatus(PARM_INVALID);
+  }
+  if (!IsSlcConnected(bd_addr)) {
+    log::error("ConnectAgClientAudio: SLC not connected for {}", bd_addr);
+    return BtifStatus(NOT_READY);
+  }
+  log::info("ConnectAgClientAudio: opening AG SCO directly for dual-role, device={}", bd_addr);
+  do_in_jni_thread(base::BindOnce(&Callbacks::AudioStateCallback,
+                                  base::Unretained(bt_hf_callbacks),
+                                  BTHF_AUDIO_STATE_CONNECTING,
+                                  btif_hf_cb[idx].connected_bda, NO_FAILURE));
+  BTA_AgAudioOpen(btif_hf_cb[idx].handle, 0);
+  if (btif_hf_cb[idx].audio_state != BTHF_AUDIO_STATE_CONNECTED) {
+    log::info("ConnectAgClientAudio: moving audio_state to CONNECTING for device {}",
+              btif_hf_cb[idx].connected_bda.ToString().c_str());
+    btif_hf_cb[idx].audio_state = BTHF_AUDIO_STATE_CONNECTING;
+  }
+  DEVICE_IOT_CONFIG_ADDR_INT_ADD_ONE(bd_addr, IOT_CONF_KEY_HFP_SCO_CONN_COUNT);
+  return BtifStatus();
+}
+
 BtStatus HeadsetInterface::ConnectAudio(const RawAddress bd_addr, int disabled_codecs) {
   CHECK_BTHF_INIT();
   int idx = btif_hf_idx_by_bdaddr(bd_addr);
@@ -1096,6 +1150,27 @@ BtStatus HeadsetInterface::ConnectAudio(const RawAddress bd_addr, int disabled_c
   if (!IsSlcConnected(bd_addr)) {
     log::error("SLC not connected for {}", bd_addr);
     return BtifStatus(NOT_READY);
+  }
+  /*
+   * If both the AG (HEADSET) and HF-Client (HEADSET_CLIENT) profiles are
+   * simultaneously connected, the SCO setup must be serialised through
+   * BluetoothAgClientService so that Client SCO is established before AG SCO.
+   * Route via the onConnectAgAudio JNI callback instead of opening SCO here.
+   */
+  /*
+   * If both the AG (HEADSET) and HF-Client (HEADSET_CLIENT) profiles are
+   * simultaneously connected, route through BluetoothAgClientService so that
+   * Client SCO is established before AG SCO.
+   * BluetoothAgClientService will call back via ConnectAgClientAudio() —
+   * NOT ConnectAudio() — so there is no re-entry and no loop.
+   */
+  if (IsAgDeviceConnected() && getHfClientConnectionStatus() && isScoManagedByAudio) {
+    log::info("ConnectAudio: dual-role active, routing to BluetoothAgClientService");
+    RawAddress addr = btif_hf_cb[idx].connected_bda;
+    do_in_jni_thread(base::BindOnce([](RawAddress bd_addr) {
+      btif_hf_connect_ag_audio_jni(bd_addr);
+    }, addr));
+    return BtifStatus();
   }
   do_in_jni_thread(base::BindOnce(&Callbacks::AudioStateCallback,
                                   // Manual pointer management for now

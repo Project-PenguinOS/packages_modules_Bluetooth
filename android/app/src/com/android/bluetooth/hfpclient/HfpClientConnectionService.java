@@ -151,7 +151,7 @@ public class HfpClientConnectionService extends ConnectionService {
         BluetoothAgClientService bluetoothAgClientService = 
                                  BluetoothAgClientService.getBluetoothAgClientService();
         if (bluetoothAgClientService != null) {
-            bluetoothAgClientService.UpdateProfileConnectionStatus(
+            bluetoothAgClientService.updateProfileConnectionStatus(
                                  device, BluetoothProfile.HEADSET_CLIENT, oldState, newState);
         }
     }
@@ -178,7 +178,7 @@ public class HfpClientConnectionService extends ConnectionService {
         BluetoothAgClientService bluetoothAgClientService = 
                                BluetoothAgClientService.getBluetoothAgClientService();
         if (bluetoothAgClientService != null) {
-            bluetoothAgClientService.UpdateProfileAudioConnectionStatus(
+            bluetoothAgClientService.updateProfileAudioConnectionStatus(
                               device, BluetoothProfile.HEADSET_CLIENT, oldState, newState);
         }
     }
