@@ -196,6 +196,11 @@ class HeadsetNativeCallback(adapterService: AdapterService, private val service:
      */
     private fun onConnectAgAudio(address: ByteArray) {
         val device = getDevice(address)
+        if (!com.android.bluetooth.hfp.HeadsetService.isDualScoEnabled()) {
+            android.util.Log.d("HeadsetNativeCallback",
+                    "onConnectAgAudio: dual_sco_enabled=false, ignoring")
+            return
+        }
         android.util.Log.d("HeadsetNativeCallback",
                 "onConnectAgAudio: routing AG SCO via BluetoothAgClientService, device=$device")
         val agClientService =

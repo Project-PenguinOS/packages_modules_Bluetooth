@@ -177,7 +177,8 @@ class HeadsetStateMachine extends StateMachine {
     private final HeadsetSystemInterface mSystemInterface;
     private final BluetoothStorageManager mStorage;
     private final BluetoothAgClientService mBluetoothAgClientService =
-              BluetoothAgClientService.getBluetoothAgClientService();
+            HeadsetService.isDualScoEnabled()
+                    ? BluetoothAgClientService.getBluetoothAgClientService() : null;
 
     // Runtime states
     @VisibleForTesting int mSpeakerVolume;
@@ -2198,7 +2199,7 @@ class HeadsetStateMachine extends StateMachine {
             }
             dialNumber = Utils.convertPreDial(number);
         }
-        if (mHeadsetService.getAGClientConnectionStatus()) {
+        if (HeadsetService.isDualScoEnabled() && mHeadsetService.getAGClientConnectionStatus()) {
            //if both AG and client are connected,
            //need to send the dialing request to client
            Log.w(TAG, "processDialCall, from Client");
