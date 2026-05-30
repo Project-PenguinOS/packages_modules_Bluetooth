@@ -65,6 +65,7 @@
 #include "stack/include/bt_uuid16.h"
 #include "stack/include/btm_client_interface.h"
 #include "stack/include/btm_log_history.h"
+#include "osi/include/properties.h"
 #include "stack/include/btm_sec_api.h"
 
 #define PRIVATE_CELL(number)                                        \
@@ -1164,7 +1165,8 @@ BtStatus HeadsetInterface::ConnectAudio(const RawAddress bd_addr, int disabled_c
    * BluetoothAgClientService will call back via ConnectAgClientAudio() —
    * NOT ConnectAudio() — so there is no re-entry and no loop.
    */
-  if (IsAgDeviceConnected() && getHfClientConnectionStatus() && isScoManagedByAudio) {
+  if (osi_property_get_bool("persist.vendor.qcom.bluetooth.dual_sco_enabled", false)
+      && IsAgDeviceConnected() && getHfClientConnectionStatus() && isScoManagedByAudio) {
     log::info("ConnectAudio: dual-role active, routing to BluetoothAgClientService");
     RawAddress addr = btif_hf_cb[idx].connected_bda;
     do_in_jni_thread(base::BindOnce([](RawAddress bd_addr) {
