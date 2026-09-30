@@ -653,8 +653,12 @@ struct DistanceMeasurementManagerImpl::impl : bluetooth::hal::RangingHalCallback
     it->second.address = cs_remote_address;
     if (it->second.used_config_id == kInvalidConfigId) {
       uint8_t config_id;
-      if (get_free_config_id(connection_handle, config_id)) {
-        it->second.requesting_config_id = config_id;
+      // Check if security-level-based config exists
+      if (set_cs_params_.find(connection_handle) != set_cs_params_.end() &&
+          !set_cs_params_[connection_handle].cs_conf_settings.empty()) {
+        config_id = set_cs_params_[connection_handle].cs_conf_settings[0].config_id;
+      } else if (get_free_config_id(connection_handle, config_id)) {
+        // Use free config_id if no security-level config
       } else {
         log::error("No config id available, stop");
         distance_measurement_callbacks_->OnDistanceMeasurementStopped(
@@ -663,6 +667,7 @@ struct DistanceMeasurementManagerImpl::impl : bluetooth::hal::RangingHalCallback
                                        ChannelSoundingStopReason::REASON_CONFIG_ID_RUN_OUT);
         return false;
       }
+      it->second.requesting_config_id = config_id;
     }
     // make sure the repeating_alarm is initialized.
     if (it->second.procedure_schedule_guard_alarm == nullptr) {
