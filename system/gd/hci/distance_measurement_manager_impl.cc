@@ -2412,17 +2412,32 @@ struct DistanceMeasurementManagerImpl::impl : bluetooth::hal::RangingHalCallback
 
     if (live_tracker->local_start) {
       bool should_schedule_procedure_enable = false;
+      bool all_procedures_completed = false;
       if (live_tracker->n_procedure_count > 1 &&
           procedure_done_status == CsProcedureDoneStatus::ALL_RESULTS_COMPLETE &&
           ++live_tracker->procedure_counting_after_enable == live_tracker->n_procedure_count) {
         should_schedule_procedure_enable = true;
+        all_procedures_completed = true;
         log::debug("enable procedure after finishing the last procedure");
       }
 
       if (should_schedule_procedure_enable ||
           procedure_done_status == CsProcedureDoneStatus::ABORTED) {
         live_tracker->procedure_schedule_guard_alarm->Cancel();
-        send_le_cs_procedure_enable(connection_handle, Enable::ENABLED);
+
+        // When all procedures complete, always enforce 200ms delay before re-enabling
+        // to ensure proper timing gap between last subevent and procedure enable command
+        if (all_procedures_completed) {
+          log::info("Connection 0x{:04x}: All {} procedures completed, enforcing 200ms delay before re-enable",
+                    connection_handle, live_tracker->n_procedure_count);
+          live_tracker->procedure_schedule_guard_alarm->Schedule(
+              common::Bind(&impl::send_le_cs_procedure_enable, common::Unretained(this),
+                           connection_handle, Enable::ENABLED),
+              std::chrono::milliseconds(200));
+        } else {
+          // For aborted procedures, send immediately
+          send_le_cs_procedure_enable(connection_handle, Enable::ENABLED);
+        }
       }
     }
     ProcedureAbortReason procedure_abort_reason =
