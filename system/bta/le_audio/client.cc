@@ -7991,6 +7991,15 @@ public:
                 defer_reconfig_complete_update_ = true;
                 log::warn("Both BT App and UpdateMetadata not received for call,"
                           " Don't send reconfigurationComplete to BT HAL now");
+                /* A Start request issued by Audio HAL before the call is still pending for the
+                 * previous context. Audio HAL stays blocked on it and can't deliver the call
+                 * metadata we are waiting for, so fail it and let Audio HAL retry for the call.
+                 */
+                if (audio_sender_state_ == AudioState::READY_TO_START ||
+                    audio_receiver_state_ == AudioState::READY_TO_START) {
+                  log::warn("Cancel pending Audio HAL request issued before call reconfiguration");
+                  CancelStreamingRequest();
+                }
               }
             } else {
               log::warn("Wait for ases streaming notification from remote,"
