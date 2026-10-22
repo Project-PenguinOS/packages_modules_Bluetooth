@@ -4777,8 +4777,14 @@ public:
 
     auto connection_state = leAudioDevice->GetConnectionState();
 
-    CHECK(connection_state == DeviceConnectState::CONNECTED_BY_USER_GETTING_READY ||
-          connection_state == DeviceConnectState::CONNECTED_AUTOCONNECT_GETTING_READY);
+    if (connection_state != DeviceConnectState::CONNECTED_BY_USER_GETTING_READY &&
+        connection_state != DeviceConnectState::CONNECTED_AUTOCONNECT_GETTING_READY) {
+      log::warn(
+              "{} connectionReady() called while in state {} "
+              "- ignoring stale GATT discovery completion",
+              leAudioDevice->address_, bluetooth::common::ToString(connection_state));
+      return;
+    }
 
     /* In this point if either autoconnect_flag_ is false or known_service_handles_and_capa_ is
      * false, it means there is a need to update a storage and move those two flags to true. This is
