@@ -123,6 +123,7 @@ class HeadsetStateMachine extends StateMachine {
     static final int SEND_CLCC_RESP_AFTER_VOIP_CALL = 20;
     static final int CS_CALL_STATE_CHANGED_ALERTING = 22;
     static final int CS_CALL_STATE_CHANGED_ACTIVE = 23;
+    static final int UPDATE_ROAMING_STATE = 25;
     static final int STACK_EVENT = 101;
     private static final int CLCC_RSP_TIMEOUT = 104;
 
@@ -219,6 +220,8 @@ class HeadsetStateMachine extends StateMachine {
 
     // Keys are AT commands, and values are the company IDs.
     private static final Map<String, Integer> VENDOR_SPECIFIC_AT_COMMAND_COMPANY_ID;
+
+    private static final String EXTRA_ROAMING_STATE = "android.bluetooth.extra.roaming.STATE";
 
     static {
         VENDOR_SPECIFIC_AT_COMMAND_COMPANY_ID = new HashMap<>();
@@ -1342,6 +1345,21 @@ class HeadsetStateMachine extends StateMachine {
                         case HeadsetStackEvent.EVENT_TYPE_BCC ->
                                 mHeadsetService.processAtBcc(event.device);
                         default -> stateLogE("Unknown stack event: " + event);
+                    }
+                }
+                case UPDATE_ROAMING_STATE -> {
+                    if (Utils.isHfpPtsTestMode()) {
+                       final HeadsetPhoneState phoneState =
+                                    mSystemInterface.getHeadsetPhoneState();
+                       Intent intent1 = (Intent) message.obj;
+                       int roaming_status = intent1.getIntExtra(EXTRA_ROAMING_STATE, 0);
+                       //code to send the roaming state to remote
+                       stateLogE("UPDATE_ROAMING_STATE received " + roaming_status);
+                       HeadsetDeviceState deviceState = new HeadsetDeviceState(
+                           phoneState.getCindService(),
+                           roaming_status, phoneState.getCindSignal(),
+                           phoneState.getCindBatteryCharge());
+                       mNativeInterface.notifyDeviceStatus(mDevice, deviceState);
                     }
                 }
                 default -> {
