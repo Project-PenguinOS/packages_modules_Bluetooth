@@ -6960,6 +6960,23 @@ public:
             group, get_remote_directions_for_context_type_manager(remote_direction));
     LeAudioContextType new_config_context = config.first;
     BidirectionalPair<AudioContexts> remote_metadata = config.second;
+
+    /* For the following contexts we don't actually need HQ audio:
+     * LeAudioContextType::NOTIFICATIONS
+     * LeAudioContextType::SOUNDEFFECTS
+     * LeAudioContextType::INSTRUCTIONAL
+     * LeAudioContextType::ALERTS
+     * LeAudioContextType::EMERGENCYALARM
+     * LeAudioContextType::UNSPECIFIED
+     * These carry no real audio content on their own, so resolving to one of
+     * them (e.g. a brief pause reporting SOUNDEFFECTS) should never tear down
+     * an already-streaming group only to rebuild it once real content resumes.
+     */
+    auto no_reconfigure_contexts =
+            LeAudioContextType::NOTIFICATIONS | LeAudioContextType::SOUNDEFFECTS |
+            LeAudioContextType::INSTRUCTIONAL | LeAudioContextType::ALERTS |
+            LeAudioContextType::EMERGENCYALARM | LeAudioContextType::UNSPECIFIED;
+
     if (!remote_metadata.sink.any() && !remote_metadata.source.any()) {
       log::warn("No valid metadata to update or reconfigure to");
       /* Some earbuds, once synced to a broadcast, update their available audio
@@ -7003,6 +7020,16 @@ public:
         /* Keep the current context to prevent unnecessary reconfiguration. */
         new_config_context = configuration_context_type_;
       }
+      if (group->IsStreaming() && !group->IsReleasingOrIdle() &&
+          no_reconfigure_contexts.test(new_config_context) &&
+          configuration_context_type_ != LeAudioContextType::UNINITIALIZED &&
+          configuration_context_type_ != LeAudioContextType::UNSPECIFIED) {
+        log::info(
+                "No valid metadata for low-value context {} while streaming {}. Staying with "
+                "the existing configuration context instead of tearing down the stream.",
+                ToString(new_config_context), ToString(configuration_context_type_));
+        return false;
+      }
       if (group->IsStreaming() && (new_config_context > LeAudioContextType::UNSPECIFIED) &&
           (new_config_context != configuration_context_type_)) {
         log::warn(" Stop the stream to group_id: {} and reconfigure from {} ->  {}",
@@ -7028,20 +7055,6 @@ public:
 
     auto config_context_candids = get_bidirectional(remote_metadata);
 
-    /* For the following contexts we don't actually need HQ audio:
-     * LeAudioContextType::NOTIFICATIONS
-     * LeAudioContextType::SOUNDEFFECTS
-     * LeAudioContextType::INSTRUCTIONAL
-     * LeAudioContextType::ALERTS
-     * LeAudioContextType::EMERGENCYALARM
-     * LeAudioContextType::UNSPECIFIED
-     * So do not reconfigure if the remote sink is already available at any
-     * quality and these are the only contributors to the current audio stream.
-     */
-    auto no_reconfigure_contexts =
-            LeAudioContextType::NOTIFICATIONS | LeAudioContextType::SOUNDEFFECTS |
-            LeAudioContextType::INSTRUCTIONAL | LeAudioContextType::ALERTS |
-            LeAudioContextType::EMERGENCYALARM | LeAudioContextType::UNSPECIFIED;
     if (group->IsStreaming() && !group->IsReleasingOrIdle() && config_context_candids.any() &&
         (config_context_candids & ~no_reconfigure_contexts).none() &&
         (configuration_context_type_ != LeAudioContextType::UNINITIALIZED) &&
