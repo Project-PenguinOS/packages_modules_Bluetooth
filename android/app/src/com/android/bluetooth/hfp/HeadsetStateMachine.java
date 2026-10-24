@@ -3263,7 +3263,7 @@ class HeadsetStateMachine extends StateMachine {
             removeMessages(CLCC_RSP_TIMEOUT);
         }
         if ((clcc.mIndex != 0 && clcc.mNumber == null && clcc.mType == -1)
-                || (clcc.mIndex != 0 && clcc.mNumber == "")) {
+                || (clcc.mIndex != 0 && "".equals(clcc.mNumber))) {
             clcc.mNumber = VOIP_CALL_NUMBER;
             clcc.mType = PhoneNumberUtils.toaFromString(clcc.mNumber);
             Log.i(TAG, "sendClccForCall: voip phoneNumber " +
