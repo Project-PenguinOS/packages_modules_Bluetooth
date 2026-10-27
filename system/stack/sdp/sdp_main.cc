@@ -109,7 +109,11 @@ static void sdp_connect_cfm(uint16_t l2cap_cid, tL2CAP_CONN result) {
   /* If the connection response contains success status, then */
   /* Transition to the next state and startup the timer.      */
   if ((result == tL2CAP_CONN::L2CAP_CONN_OK) && (p_ccb->con_state == tSDP_STATE::CONN_SETUP)) {
+    /* BUG FIX: Store the L2CAP CID for local-initiated connections */
+    /* Without this, sdp_disconnect() will fail with connection_id=0 */
+    p_ccb->connection_id = l2cap_cid;
     p_ccb->con_state = tSDP_STATE::CFG_SETUP;
+    log::verbose("SDP - Stored CID 0x{:x} for local-initiated connection", l2cap_cid);
   } else {
     log::error("invoked with non OK status");
   }
@@ -170,6 +174,16 @@ static void sdp_config_cfm(uint16_t l2cap_cid, uint16_t /* initiator */, tL2CAP_
     log::warn("SDP - Rcvd L2CAP cfg ind, unknown CID: 0x{:x}", l2cap_cid);
     sdpu_dump_all_ccb();
     return;
+  }
+
+  /* BUG FIX: Defensive check - ensure connection_id is set */
+  /* This handles race conditions where config completes before connect_cfm stores the CID */
+  if (p_ccb->connection_id == 0) {
+    log::warn("SDP - Config complete but connection_id was 0, storing CID: 0x{:x}", l2cap_cid);
+    p_ccb->connection_id = l2cap_cid;
+  } else if (p_ccb->connection_id != l2cap_cid) {
+    log::error("SDP - CID mismatch! stored:0x{:x} vs received:0x{:x}", 
+               p_ccb->connection_id, l2cap_cid);
   }
 
   /* For now, always accept configuration from the other side */
