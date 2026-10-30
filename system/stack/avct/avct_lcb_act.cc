@@ -605,7 +605,7 @@ void avct_lcb_send_msg(tAVCT_LCB* p_lcb, tAVCT_LCB_EVT* p_data) {
       UINT16_TO_BE_STREAM(p, p_data->ul_msg.p_ccb->cc.pid);
     }
 
-    if (p_lcb->cong) {
+    if (p_lcb->cong && p_lcb->tx_q) {
       fixed_queue_enqueue(p_lcb->tx_q, p_buf);
     } else {
       /* send message to L2CAP */
