@@ -1749,7 +1749,8 @@ void update_remote_codecs(uint16_t peer_codecs) {
     log::verbose("update_remote_codecs is called");
     const char* buf = "AT+BAC=1\r";
     mRemoteCodecsSupported = peer_codecs;
-    if (bta_is_hf_client_device_connected()) {
+    if (osi_property_get_bool("persist.vendor.qcom.bluetooth.dual_sco_enabled", false)
+        && bta_is_hf_client_device_connected()) {
        if (mClientConnectedHandle != 0xFF) {
            tBTA_HF_CLIENT_CB* client_cb =
               bta_hf_client_find_cb_by_handle(mClientConnectedHandle);
@@ -1799,7 +1800,7 @@ void bta_hf_client_send_at_bac(tBTA_HF_CLIENT_CB* client_cb) {
     buf = "AT+BAC=1,2\r";
   }
 
-  if (bta_ag_is_ag_device_connected()) {
+  if (osi_property_get_bool("persist.vendor.qcom.bluetooth.dual_sco_enabled", false) && bta_ag_is_ag_device_connected()) {
      log::verbose("AG device is connected, fetching from remote codecs");
      uint16_t remoteCodecs = fetch_remote_supported_codecs();
      if (remoteCodecs == 1) { //only cvsd remote

@@ -70,6 +70,16 @@ public:
   virtual BtStatus ConnectAudio(RawAddress bd_addr, int disabled_codecs) = 0;
 
   /**
+   * Open AG-side SCO directly for the dual-role (AG + HF-Client) scenario.
+   * Called by BluetoothAgClientService via connectAgClientAudioNative().
+   * Bypasses the dual-role routing check in ConnectAudio() to avoid re-entry.
+   *
+   * @param bd_addr the active AG-side remote device address
+   * @return success status
+   */
+  virtual BtStatus ConnectAgClientAudio(RawAddress bd_addr) = 0;
+
+  /**
    * Close the audio connection
    *
    * @param bd_addr remote device address
