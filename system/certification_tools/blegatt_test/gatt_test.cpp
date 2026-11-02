@@ -1754,6 +1754,7 @@ void do_quit(char* p);
 void do_init(char* p);
 void do_enable(char* p);
 void do_disable(char* p);
+void do_stop_classic_scan(char* p);
 void do_le_test_mode(char* p);
 void do_cleanup(char* p);
 void do_le_client_register(char* p);
@@ -1852,6 +1853,8 @@ const t_cmd console_cmd_list[] = {
     /* Init and Cleanup shall be called automatically */
     {"enable", do_enable, ":: enables bluetooth", 0},
     {"disable", do_disable, ":: disables bluetooth", 0},
+    {"stop_classic_scan", do_stop_classic_scan,
+     ":: stops active inquiry, inquiry scan, and page scan", 0},
     {"c_register", do_le_client_register,
      "::UUID: 1<1111..> 2<12323..> 3<321111..>, EATTSupport <0 or 1>", 0},
     {"c_register_ext", do_le_client_register_ext,
@@ -2476,11 +2479,6 @@ static void l2test_l2c_QoSViolationInd(const RawAddress& bd_addr) {
 }
 static void l2test_l2c_data_ind_cb(uint16_t lcid, BT_HDR* p_buf) {
   rcv_iteration++;
-  printf(
-      "l2test_l2c_data_ind_cb:: itration=%d, event=%u, len=%u, "
-      "offset=%u, layer_specific=%u\n",
-      rcv_iteration, p_buf->event, p_buf->len, p_buf->offset,
-      p_buf->layer_specific);
   if (rcv_iteration == 1) {
     start = std::chrono::steady_clock::now();
   }
@@ -2488,14 +2486,11 @@ static void l2test_l2c_data_ind_cb(uint16_t lcid, BT_HDR* p_buf) {
   auto elapsed_seconds = std::chrono::duration<double>(end - start).count();
   int file_size = (rcv_iteration - 1) * p_buf->len;
   double throughput = ((file_size * 8.0) / elapsed_seconds) / (1024.0 * 1024.0);
-  printf("Throughput = %f" , throughput);
+  printf("Throughput = %f iteration = %d\n" , throughput, rcv_iteration);
+
   
 
   sL2capInterface->LeFreeBuf(p_buf);
-  printf(
-      "l2test_l2c_data_ind_cb:: event=%u, len=%u, offset=%u, "
-      "layer_specific=%u\n",
-      p_buf->event, p_buf->len, p_buf->offset, p_buf->layer_specific);
 }
 static void l2test_l2c_congestion_ind_cb(uint16_t lcid, bool is_congested) {
   cong_status = is_congested;
@@ -2692,6 +2687,17 @@ void do_init(char* p) { bdt_init(); }
 void do_enable(char* p) { bdt_enable(); }
 
 void do_disable(char* p) { bdt_disable(); }
+
+void do_stop_classic_scan(char* p) {
+  int status = sBtInterface->cancel_discovery();
+  if (status != BT_STATUS_SUCCESS) {
+    bdt_log("Failed to stop active inquiry: %d (%s)", status,
+            dump_bt_status(status));
+  }
+
+  sBtInterface->set_scan_mode(BT_SCAN_MODE_NONE);
+  bdt_log("Stopped active inquiry and disabled inquiry/page scans");
+}
 
 void do_cleanup(char* p) { bdt_cleanup(); }
 
