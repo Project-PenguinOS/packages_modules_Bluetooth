@@ -187,4 +187,30 @@ class HeadsetNativeCallback(adapterService: AdapterService, private val service:
         val event = HeadsetStackEvent(HeadsetStackEvent.EVENT_TYPE_BCC, getDevice(address))
         service.messageFromNative(event)
     }
+
+    /**
+     * Called from native (btif_hf.cc via com_android_bluetooth_hfp.cpp) when both the
+     * AG (HEADSET) and HF-Client (HEADSET_CLIENT) profiles are simultaneously connected.
+     * Routes the AG-side SCO setup through BluetoothAgClientService so that Client SCO
+     * is established before AG SCO, avoiding simultaneous SCO conflicts.
+     */
+    private fun onConnectAgAudio(address: ByteArray) {
+        val device = getDevice(address)
+        if (!com.android.bluetooth.hfp.HeadsetService.isDualScoEnabled()) {
+            android.util.Log.d("HeadsetNativeCallback",
+                    "onConnectAgAudio: dual_sco_enabled=false, ignoring")
+            return
+        }
+        android.util.Log.d("HeadsetNativeCallback",
+                "onConnectAgAudio: routing AG SCO via BluetoothAgClientService, device=$device")
+        val agClientService =
+                com.android.bluetooth.agClient.BluetoothAgClientService
+                        .getBluetoothAgClientService()
+        if (agClientService == null) {
+            android.util.Log.e("HeadsetNativeCallback",
+                    "onConnectAgAudio: BluetoothAgClientService is null, cannot route SCO")
+            return
+        }
+        agClientService.connectAgAudio(device)
+    }
 }

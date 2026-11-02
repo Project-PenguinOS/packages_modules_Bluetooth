@@ -49,6 +49,7 @@ import com.android.bluetooth.profile.ConnectableProfile;
 import com.android.internal.annotations.GuardedBy;
 import com.android.internal.annotations.VisibleForTesting;
 import com.android.bluetooth.agClient.BluetoothAgClientService;
+import com.android.bluetooth.hfp.HeadsetService;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -522,8 +523,8 @@ public class HeadsetClientService extends ConnectableProfile {
     }
 
     public void CallStatesDuringSlc(BluetoothDevice device, int eventType, int eventValue) {
-         BluetoothAgClientService mBluetoothAgClientService = 
-                                               BluetoothAgClientService.getBluetoothAgClientService();
+         BluetoothAgClientService mBluetoothAgClientService = HeadsetService.isDualScoEnabled()
+                                                     ? BluetoothAgClientService.getBluetoothAgClientService() : null;
          Log.e(TAG, "CallStates During SLC:  event is: " + eventType);
          if (eventType == EVENT_TYPE_CALL) {
              if (eventValue != 0) {
@@ -567,7 +568,7 @@ public class HeadsetClientService extends ConnectableProfile {
         if (sm.isAudioOn()) {
             return false;
         }
-        if (mAgClientConnected) {
+        if (HeadsetService.isDualScoEnabled() && mAgClientConnected) {
             Log.w(TAG, "Sending to AG client service for serialization");
             BluetoothAgClientService mBluetoothAgClientService = 
                              BluetoothAgClientService.getBluetoothAgClientService();

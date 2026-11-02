@@ -1435,7 +1435,10 @@ public class BluetoothManagerService {
                     // log the unexpected crash
                     addCrashLog();
                     mActiveLogs.add(ENABLE_DISABLE_REASON_CRASH, false);
-                    if (mEnable) {
+                    // Do not restart BT if a user-switch is in progress (mPendingUser != null).
+                    // The disconnect is intentional (unbindAndFinish); restarting here would
+                    // trigger exponential-backoff and leave BT permanently stuck.
+                    if (mEnable && mPendingUser == null) {
                         prepareRestartMessage(false);
                     }
 
@@ -1471,7 +1474,8 @@ public class BluetoothManagerService {
                         Log.e(TAG, "Bind trails excedded");
                         mTryBindOnBindTimeout = false;
                     }
-                    if (mEnable) {
+                    // Same user-switch guard as MESSAGE_BLUETOOTH_SERVICE_DISCONNECTED.
+                    if (mEnable && mPendingUser == null) {
                         prepareRestartMessage(true);
                     }
                 }
@@ -1603,6 +1607,7 @@ public class BluetoothManagerService {
         }
         Log.i(TAG, "executeUserSwitch: enabling for " + mUser);
         mEnableExternal = true;
+        mRetryCounter = 0; // Reset retry counter on user switch so a fresh BT start is not penalised.
         sendEnableMsg(false, ENABLE_DISABLE_REASON_USER_SWITCH);
     }
 
