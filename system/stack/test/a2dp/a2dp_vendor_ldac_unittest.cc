@@ -231,5 +231,53 @@ TEST_P(A2dpLdacUnmappedModeTest, NonzeroUnmappedModeUsesAbrRange) {
 INSTANTIATE_TEST_SUITE_P(A2dpLdacBitRateRangeTest, A2dpLdacUnmappedModeTest,
                          ::testing::Values(int64_t{55}, int64_t{9999}));
 
+// Exercise the accessor consumed by HCI Flow Specification, independently of
+// the HAL bitrate-range tests above. No encoder needs to be initialized.
+class TestableLdacCodecConfig : public A2dpCodecConfigLdacSource {
+public:
+  explicit TestableLdacCodecConfig(uint8_t sample_rate)
+      : A2dpCodecConfigLdacSource(BTAV_A2DP_CODEC_PRIORITY_DEFAULT) {
+    ota_codec_config_ = bluetooth::a2dp::MediaCodecCapabilities(kCodecInfoLdacCapability);
+    ota_codec_config_.data()[A2DP_LDAC_SAMPLING_FREQ_IDX] = sample_rate;
+  }
+
+  void SetQuality(int64_t quality) { codec_config_.codec_specific_1 = quality; }
+  using A2dpCodecConfigLdacBase::getTrackBitRate;
+};
+
+// OTA sample rate, rate in Hz, and expected HIGH/MID/LOW bitrates.
+class A2dpLdacTrackBitRateTest
+    : public ::testing::TestWithParam<std::tuple<uint8_t, int, int, int, int>> {};
+
+TEST_P(A2dpLdacTrackBitRateTest, FixedModesRoundTripThroughAbr) {
+  auto [sample_rate, rate_hz, high, mid, low] = GetParam();
+  TestableLdacCodecConfig codec(sample_rate);
+  codec.SetQuality(0);
+  EXPECT_EQ(codec.getTrackBitRate(), 0);
+
+  const std::tuple<int64_t, int> fixed_modes[] = {
+          {kLdacQualityLow, low}, {kLdacQualityMid, mid}, {kLdacQualityHigh, high}};
+  for (auto [quality, bitrate] : fixed_modes) {
+    SCOPED_TRACE(quality);
+    codec.SetQuality(quality);
+    EXPECT_EQ(codec.getTrackBitRate(), bitrate);
+
+    codec.SetQuality(kLdacQualityAbr);
+    EXPECT_EQ(codec.getTrackBitRate(), 0);
+
+    // Restoring the controller ABR sentinel must preserve the HAL's range.
+    auto range = A2DP_VendorGetBitRateRangeLdac(kLdacQualityAbr, rate_hz);
+    EXPECT_EQ(range.min_bitrate, low);
+    EXPECT_EQ(range.max_bitrate, high);
+  }
+}
+
+INSTANTIATE_TEST_SUITE_P(
+        A2dpLdacBitRateRegression, A2dpLdacTrackBitRateTest,
+        ::testing::Values(std::make_tuple(A2DP_LDAC_SAMPLING_FREQ_44100, 44100, 909000, 606000, 303000),
+                          std::make_tuple(A2DP_LDAC_SAMPLING_FREQ_48000, 48000, 990000, 660000, 330000),
+                          std::make_tuple(A2DP_LDAC_SAMPLING_FREQ_88200, 88200, 909000, 606000, 303000),
+                          std::make_tuple(A2DP_LDAC_SAMPLING_FREQ_96000, 96000, 990000, 660000, 330000)));
+
 }  // namespace testing
 }  // namespace bluetooth
