@@ -1069,18 +1069,33 @@ void l2c_packets_completed(uint16_t handle, uint16_t num_sent) {
       return;
   }
 
-  l2c_link_check_send_pkts(p_lcb, 0, NULL);
+  // Guard: skip the direct per-link send if the link is not connected.
+  // This prevents a crash from stale HCI Number-of-Completed-Packets events
+  // that arrive after disconnect/reconnect when link_xmit_data_q has already
+  // been drained by l2c_link_hci_disc_comp().
+  //
+  // IMPORTANT: Do NOT return early here. The round-robin call below
+  // (l2c_link_check_send_pkts(NULL, 0, NULL)) must still execute so that
+  // other connections can use the controller buffer slots that were freed by
+  // the controller_xmit_window += num_sent update above.
+  if (p_lcb->link_state == LST_CONNECTED) {
+    l2c_link_check_send_pkts(p_lcb, 0, nullptr);
+  } else {
+    log::warn(
+            "skipping direct l2c_link_check_send_pkts, link_state={} handle=0x{:x}",
+            p_lcb->link_state, p_lcb->Handle());
+  }
 
   if (p_lcb->is_high_priority()) {
     switch (p_lcb->transport) {
       case BT_TRANSPORT_LE:
         if (l2cb.ble_check_round_robin && l2cb.is_ble_round_robin_quota_available()) {
-          l2c_link_check_send_pkts(NULL, 0, NULL);
+          l2c_link_check_send_pkts(nullptr, 0, nullptr);
         }
         break;
       case BT_TRANSPORT_BR_EDR:
         if (l2cb.check_round_robin && l2cb.is_classic_round_robin_quota_available()) {
-          l2c_link_check_send_pkts(NULL, 0, NULL);
+          l2c_link_check_send_pkts(nullptr, 0, nullptr);
         }
         break;
       default:
