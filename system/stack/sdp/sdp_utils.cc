@@ -1590,6 +1590,13 @@ void sdpu_set_avrc_target_version(const tSDP_ATTRIBUTE* p_attr, RawAddress bdadd
           GetInterfaceToProfiles()->profileSpecific_HACK->AVRC_GetProfileVersion();
 
   log::info("Current DUT AVRCP Version {:x}", dut_avrcp_version);
+
+  // p_attr points into the global SDP database, so a version negotiated for a
+  // previous peer stays in the record. Start from the DUT version so that the
+  // early returns below do not leak that stale value to the current peer.
+  uint8_t* p_default_version = p_attr->value_ptr + 6;
+  UINT16_TO_BE_FIELD(p_default_version, dut_avrcp_version);
+
   // Some remote devices will have interoperation issue when receive higher
   // AVRCP version. If those devices are in IOP database and our version higher
   // than device, we reply a lower version to them.
