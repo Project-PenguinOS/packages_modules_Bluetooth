@@ -141,7 +141,7 @@ bool Device::HasCoverArtSupport() const {
   }
 
   coverart_supported =
-      ((AVRCP_FEAT_CA_BIT & avrcp_peer_features) == AVRCP_FEAT_CA_BIT);
+      ((AVRCP_FEAT_CA_BIT & avrcp_peer_features) != 0);
   log::verbose(" Remote's cover art support: {}", coverart_supported);
   return coverart_supported;
 }
