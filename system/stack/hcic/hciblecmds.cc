@@ -471,7 +471,7 @@ void btsnd_hcic_set_cig_params_v2(uint8_t cig_id, uint32_t sdu_itv_c_to_p, uint3
     UINT8_TO_STREAM(pp, cis_cfg[i].hdt_packet_format);
   }
 
-  btu_hcif_send_cmd_with_cb(HCI_LE_SET_CIG_PARAMS_V3, param, params_len,
+  btu_hcif_send_cmd_with_cb(HCI_LE_SET_CIG_PARAMS_V2, param, params_len,
                             base::BindOnce(
                                     [](base::OnceCallback<void(uint8_t*, uint16_t)> cb,
                                        bluetooth::hci::CommandCompleteView view) {
