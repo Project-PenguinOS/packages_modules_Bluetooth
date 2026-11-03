@@ -28,6 +28,7 @@
 #include "bta/dm/bta_dm_disc_int.h"
 #include "bta/include/bta_sdp_api.h"
 #include "btif/include/btif_config.h"
+#include "btif/include/btif_sdp.h"
 #include "btif/include/btif_storage.h"
 #include "device/include/interop.h"
 #include "device/include/interop_config.h"
@@ -345,7 +346,8 @@ void bta_dm_sdp_find_services(tBTA_DM_SDP_STATE* sdp_state) {
   }
 
   if (uuid == Uuid::From16Bit(UUID_PROTOCOL_L2CAP)) {
-    if (!is_sdp_pbap_pce_disabled(sdp_state->bd_addr)) {
+    if (PBAP_DYN_VER_UPGD_ENB &&
+        !is_sdp_pbap_pce_disabled(sdp_state->bd_addr)) {
       log::debug("SDP search for PBAP Client");
       BTA_SdpSearch(sdp_state->bd_addr, Uuid::From16Bit(UUID_SERVCLASS_PBAP_PCE));
     }
