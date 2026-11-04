@@ -26,6 +26,7 @@
 #endif  // __ANDROID__
 #include <bluetooth/types/string_helpers.h>
 #include <sys/stat.h>
+#include <time.h>
 
 #include <algorithm>
 #include <bitset>
@@ -540,6 +541,14 @@ SnoopLogger::SnoopLogger(os::Handler* handler, std::unique_ptr<SnoopLoggerSocket
       snooz_log_delete_alarm_interval_(snooz_log_delete_alarm_interval),
       snoop_log_persists(snoop_log_persists),
       btsnoop_socket_(std::move(socket)) {
+  time_t t = time(NULL);
+  struct tm tm_cur;
+  localtime_r(&t, &tm_cur);
+  gmt_offset = tm_cur.tm_gmtoff;
+  if (gmt_offset < 0) {
+    tmp_gmt_offset = -gmt_offset;
+  }
+
   if (btsnoop_mode_ == kBtSnoopLogModeFiltered) {
     log::info("Snoop Logs filtered mode enabled");
     EnableFilters();
