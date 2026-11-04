@@ -1725,14 +1725,30 @@ size_t bta_ag_sco_read(uint8_t* p_buf, uint32_t len) {
 
 /*******************************************************************************
  *
- * Function         bta_ag_sco_conn_open
+ * Function         bta_ag_sco_abort_remote_open
  *
- * Description
+ * Description      Reject an AMSCO remote SCO request that cannot complete
+ *                  once its call has ended.
  *
- *
- * Returns          void
+ * Returns          true if the pending remote SCO request was rejected
  *
  ******************************************************************************/
+bool bta_ag_sco_abort_remote_open(tBTA_AG_SCB* p_scb) {
+  if (!bta_ag_is_sco_managed_by_audio() || bta_ag_cb.sco.is_local ||
+      !p_scb->sendAcceptConnectionRsp || !bta_ag_sco_is_opening(p_scb)) {
+    return false;
+  }
+
+  log::info("Reject remote SCO opening for {} after call end", p_scb->peer_addr);
+  get_btm_client_interface().sco.BTM_EScoConnRsp(p_scb->sco_idx, HCI_ERR_HOST_REJECT_RESOURCES,
+                                                  nullptr);
+  p_scb->sendAcceptConnectionRsp = false;
+  p_scb->conn_data = {};
+  bta_ag_cb.sco.p_curr_scb = nullptr;
+  bta_ag_cb.sco.state = BTA_AG_SCO_LISTEN_ST;
+  return true;
+}
+
 void bta_ag_sco_conn_open(tBTA_AG_SCB* p_scb, const tBTA_AG_DATA& /* data */) {
   bta_ag_sco_event(p_scb, BTA_AG_SCO_CONN_OPEN_E);
   bta_sys_sco_open(BTA_ID_AG, p_scb->app_id, p_scb->peer_addr);
