@@ -110,7 +110,13 @@ static void ssr_cleanup_callback(void) {
     return;
   }
 
-  sCallbackEnv->CallVoidMethod(mCallbacksObj, method_ssrCleanupCallback);
+  // mCallbacksObj is NULL until initNative() registers the Java receiver and after cleanupNative().
+  jobject callbacksObj = mCallbacksObj;
+  if (callbacksObj == NULL) {
+    log::error("{}: vendor callbacks object is not registered, dropping SSR cleanup", __func__);
+    return;
+  }
+  sCallbackEnv->CallVoidMethod(callbacksObj, method_ssrCleanupCallback);
 }
 
 static void adapter_vendor_properties_callback(bt_status_t status, int num_properties,
@@ -148,7 +154,13 @@ static void adapter_vendor_properties_callback(bt_status_t status, int num_prope
   if (get_properties(num_properties, properties, &typesPtr, &propsPtr) < 0) {
     return;
   }
-  sCallbackEnv->CallVoidMethod(mCallbacksObj, method_adapterPropertyChangedCallback, types.get(),
+  // mCallbacksObj is NULL until initNative() registers the Java receiver and after cleanupNative().
+  jobject callbacksObj = mCallbacksObj;
+  if (callbacksObj == NULL) {
+    log::error("{}: vendor callbacks object is not registered, dropping property update", __func__);
+    return;
+  }
+  sCallbackEnv->CallVoidMethod(callbacksObj, method_adapterPropertyChangedCallback, types.get(),
                                props.get());
 }
 
