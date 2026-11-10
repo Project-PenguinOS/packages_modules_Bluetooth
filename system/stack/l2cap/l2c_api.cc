@@ -1579,6 +1579,15 @@ bool L2CA_MarkLeLinkAsActive(const RawAddress& rem_bda) {
   if (p_lcb == NULL) {
     return false;
   }
+
+  // The Central owns the lifecycle of an LE ACL link. A Peripheral must not
+  // make a remotely initiated link locally timeout-managed merely because a
+  // local GATT client temporarily used the ATT channel.
+  if (!p_lcb->IsLinkRoleCentral()) {
+    log::info("not marking Peripheral LE link to {} as active", rem_bda);
+    return true;
+  }
+
   log::info("setting link to {} as active", rem_bda);
   p_lcb->with_active_local_clients = true;
   return true;
