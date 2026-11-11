@@ -6812,6 +6812,15 @@ public:
       }
     }
 
+    if (IsReconfigurationTimeoutRunning(group->group_id_)) {
+      log::info("Skip it as group is reconfiguring");
+      auto [new_context_type, _] = audioContextTypeManager_->GetAudioContextsForTheGroup(
+              group, get_remote_directions_for_context_type_manager(
+                             bluetooth::le_audio::types::kLeAudioDirectionSink));
+      group->InvalidateCachedConfigurations(new_context_type);
+      return;
+    }
+
     /* If current context is GAME or LIVE, update local metadata should clean decode metadata
        if receiver state is IDLE and there is no configuration pending
     */
@@ -6825,15 +6834,6 @@ public:
       log::info("Clearing stale LIVE/GAME decoding context: receiver IDLE, not reconfiguring");
       local_metadata_context_types_.sink.clear();
       audioContextTypeManager_->SetDecodingSessionMetadata({});
-    }
-
-    if (IsReconfigurationTimeoutRunning(group->group_id_)) {
-      log::info("Skip it as group is reconfiguring");
-      auto [new_context_type, _] = audioContextTypeManager_->GetAudioContextsForTheGroup(
-              group, get_remote_directions_for_context_type_manager(
-                             bluetooth::le_audio::types::kLeAudioDirectionSink));
-      group->InvalidateCachedConfigurations(new_context_type);
-      return;
     }
 
     StopVbcCloseTimeout();
