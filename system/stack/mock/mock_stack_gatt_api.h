@@ -233,11 +233,11 @@ extern struct GATTS_HandleValueNotification GATTS_HandleValueNotification;
 // Name: GATTS_HandleMultipleValueNotification
 struct GATTS_HandleMultipleValueNotification {
   static tGATT_STATUS return_value;
-  std::function<tGATT_STATUS(uint16_t conn_id, std::vector<tGATT_VALUE> notif_vector)> body{
-          [](uint16_t /* conn_id */, std::vector<tGATT_VALUE> /* notif_vector */) {
+  std::function<tGATT_STATUS(uint16_t conn_id, const std::vector<tGATT_VALUE>& notif_vector)> body{
+          [](uint16_t /* conn_id */, const std::vector<tGATT_VALUE>& /* notif_vector */) {
             return return_value;
           }};
-  tGATT_STATUS operator()(uint16_t conn_id, std::vector<tGATT_VALUE> notif_vector) {
+  tGATT_STATUS operator()(uint16_t conn_id, const std::vector<tGATT_VALUE>& notif_vector) {
     return body(conn_id, notif_vector);
   }
 };

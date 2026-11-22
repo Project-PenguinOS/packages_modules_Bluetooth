@@ -471,11 +471,8 @@ bool GATTS_DeleteService(tGATT_IF gatt_if, Uuid* p_svc_uuid, uint16_t svc_inst) 
     }
   }
 
-  gatt_update_for_database_change();
-  gatt_proc_srv_chg(svc_inst);
-
-  log::verbose("released handles s_hdl=0x{:x}, e_hdl=0x{:x}", it->asgn_range.s_handle,
-               it->asgn_range.e_handle);
+  log::verbose("released handles s_hdl=0x{:x}, e_hdl=0x{:x}",
+               it->asgn_range.s_handle, it->asgn_range.e_handle);
 
   if ((it->asgn_range.s_handle >= gatt_cb.hdl_cfg.app_start_hdl) &&
       gatt_cb.cb_info.p_nv_save_callback) {
@@ -681,7 +678,8 @@ tGATT_STATUS GATTS_HandleMultipleValueNotification(
     return GATT_REQ_NOT_SUPPORTED;
   }
 
-  for (const auto& notif : notifications) {
+  std::vector<tGATT_VALUE> gatt_notif_vector = notifications;
+  for (auto& notif : gatt_notif_vector) {
     if (!GATT_HANDLE_IS_VALID(notif.handle)) {
       log::error("Invalid handle 0x{:04x}", notif.handle);
       return GATT_ILLEGAL_PARAMETER;
@@ -691,6 +689,7 @@ tGATT_STATUS GATTS_HandleMultipleValueNotification(
                  notif.handle);
       return GATT_ILLEGAL_PARAMETER;
     }
+    notif.conn_id = conn_id;
   }
 
   for (const auto& notif : notifications) {
@@ -705,12 +704,19 @@ tGATT_STATUS GATTS_HandleMultipleValueNotification(
   uint16_t cid = gatt_tcb_get_att_cid(*p_tcb, p_reg->eatt_support);
   uint16_t payload_size = gatt_tcb_get_payload_size(*p_tcb, cid);
 
+  for (const auto& notif : gatt_notif_vector) {
+    if (!check_notification_perm(p_tcb, notif.handle)) {
+      gatt_add_pending_multi_notif(p_tcb, &gatt_notif_vector);
+      return GATT_PENDING;
+    }
+  }
+
   /* Build and send PDU(s). Each PDU starts with the opcode byte (1 byte).
    * Each notification entry is: handle (2) + value_length (2) + value (N).
    * If all notifications fit in one PDU, send them together; otherwise split
    * across multiple PDUs. */
   size_t idx = 0;
-  while (idx < notifications.size()) {
+  while (idx < gatt_notif_vector.size()) {
     BT_HDR* p_buf =
             (BT_HDR*)osi_malloc(sizeof(BT_HDR) + payload_size + L2CAP_MIN_OFFSET);
     if (p_buf == nullptr) {
@@ -724,8 +730,8 @@ tGATT_STATUS GATTS_HandleMultipleValueNotification(
     p_buf->len = 1; /* opcode byte */
 
     /* Pack as many notifications as fit in this PDU */
-    while (idx < notifications.size()) {
-      const tGATT_VALUE& notif = notifications[idx];
+    while (idx < gatt_notif_vector.size()) {
+      const tGATT_VALUE& notif = gatt_notif_vector[idx];
       /* Each entry needs: handle(2) + value_length(2) + value(notif.len) */
       uint16_t entry_size = 4 + notif.len;
       if (p_buf->len + entry_size > payload_size) {

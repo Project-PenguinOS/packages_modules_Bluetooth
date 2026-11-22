@@ -166,7 +166,7 @@ tGATT_STATUS GATTS_HandleValueNotification(uint16_t conn_id, uint16_t attr_handl
                                                                    p_val);
 }
 tGATT_STATUS GATTS_HandleMultipleValueNotification(uint16_t conn_id,
-                                                   std::vector<tGATT_VALUE> notif_vector) {
+                                                   const std::vector<tGATT_VALUE>& notif_vector) {
   inc_func_call_count(__func__);
   return test::mock::stack_gatt_api::GATTS_HandleMultipleValueNotification(conn_id, notif_vector);
 }
