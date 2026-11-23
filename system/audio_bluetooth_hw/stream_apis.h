@@ -22,7 +22,9 @@
 #include <list>
 
 #include "device_port_proxy.h"
+#ifndef BLUETOOTH_AUDIO_HW_AIDL_ONLY
 #include "device_port_proxy_hidl.h"
+#endif
 
 constexpr unsigned int kBluetoothDefaultSampleRate = 44100;
 constexpr audio_format_t kBluetoothDefaultAudioFormatBitsPerSample = AUDIO_FORMAT_PCM_16_BIT;

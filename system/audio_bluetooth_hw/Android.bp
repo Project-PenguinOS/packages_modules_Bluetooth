@@ -18,6 +18,20 @@ cc_defaults {
     ],
 }
 
+// The stream sources without the HIDL fallback, for devices that build them with
+// -DBLUETOOTH_AUDIO_HW_AIDL_ONLY against their vendor AIDL session library, such as
+// QTI devices whose provider keeps sessions in libbluetooth_audio_session_aidl_qti.
+filegroup {
+    name: "audio_bluetooth_hw_aidl_srcs",
+    srcs: [
+        "audio_bluetooth_hw.cc",
+        "device_port_proxy.cc",
+        "stream_apis.cc",
+        "utils.cc",
+    ],
+    visibility: ["//visibility:public"],
+}
+
 cc_library_shared {
     name: "audio.bluetooth.default",
     defaults: [

@@ -678,6 +678,7 @@ static void out_update_source_metadata_v7(struct audio_stream_out* stream,
   }
   LOG(VERBOSE) << __func__ << ": state=" << out->bluetooth_output_->GetState() << ", "
                << source_metadata_v7->track_count << " track(s)";
+#ifndef BLUETOOTH_AUDIO_HW_AIDL_ONLY
   if (!out->is_aidl) {
     struct source_metadata source_metadata;
     source_metadata.track_count = source_metadata_v7->track_count;
@@ -688,7 +689,9 @@ static void out_update_source_metadata_v7(struct audio_stream_out* stream,
     static_cast<::android::bluetooth::audio::hidl::BluetoothAudioPortHidl*>(
             out->bluetooth_output_.get())
             ->UpdateTracksMetadata(&source_metadata);
-  } else {
+  } else
+#endif
+  {
     static_cast<::android::bluetooth::audio::aidl::BluetoothAudioPortAidl*>(
             out->bluetooth_output_.get())
             ->UpdateSourceMetadata(source_metadata_v7);
@@ -739,9 +742,14 @@ int adev_open_output_stream(struct audio_hw_device* dev, audio_io_handle_t /*han
             std::make_unique<::android::bluetooth::audio::aidl::BluetoothAudioPortAidlOut>();
     out->is_aidl = true;
   } else {
+#ifdef BLUETOOTH_AUDIO_HW_AIDL_ONLY
+    LOG(ERROR) << __func__ << ": the AIDL Bluetooth audio HAL is not available";
+    return -EINVAL;
+#else
     out->bluetooth_output_ =
             std::make_unique<::android::bluetooth::audio::hidl::BluetoothAudioPortHidlOut>();
     out->is_aidl = false;
+#endif
   }
   if (!out->bluetooth_output_->SetUp(devices)) {
     out->bluetooth_output_ = nullptr;
@@ -1225,9 +1233,14 @@ int adev_open_input_stream(struct audio_hw_device* /*dev*/, audio_io_handle_t /*
             std::make_unique<::android::bluetooth::audio::aidl::BluetoothAudioPortAidlIn>();
     in->is_aidl = true;
   } else {
+#ifdef BLUETOOTH_AUDIO_HW_AIDL_ONLY
+    LOG(ERROR) << __func__ << ": the AIDL Bluetooth audio HAL is not available";
+    return -EINVAL;
+#else
     in->bluetooth_input_ =
             std::make_unique<::android::bluetooth::audio::hidl::BluetoothAudioPortHidlIn>();
     in->is_aidl = false;
+#endif
   }
   if (!in->bluetooth_input_->SetUp(devices)) {
     in->bluetooth_input_ = nullptr;
