@@ -6812,6 +6812,15 @@ public:
       }
     }
 
+    if (IsReconfigurationTimeoutRunning(group->group_id_)) {
+      log::info("Skip it as group is reconfiguring");
+      auto [new_context_type, _] = audioContextTypeManager_->GetAudioContextsForTheGroup(
+              group, get_remote_directions_for_context_type_manager(
+                             bluetooth::le_audio::types::kLeAudioDirectionSink));
+      group->InvalidateCachedConfigurations(new_context_type);
+      return;
+    }
+
     /* If current context is GAME or LIVE, update local metadata should clean decode metadata
        if receiver state is IDLE and there is no configuration pending
     */
@@ -6825,15 +6834,6 @@ public:
       log::info("Clearing stale LIVE/GAME decoding context: receiver IDLE, not reconfiguring");
       local_metadata_context_types_.sink.clear();
       audioContextTypeManager_->SetDecodingSessionMetadata({});
-    }
-
-    if (IsReconfigurationTimeoutRunning(group->group_id_)) {
-      log::info("Skip it as group is reconfiguring");
-      auto [new_context_type, _] = audioContextTypeManager_->GetAudioContextsForTheGroup(
-              group, get_remote_directions_for_context_type_manager(
-                             bluetooth::le_audio::types::kLeAudioDirectionSink));
-      group->InvalidateCachedConfigurations(new_context_type);
-      return;
     }
 
     StopVbcCloseTimeout();
@@ -8010,6 +8010,15 @@ public:
                 defer_reconfig_complete_update_ = true;
                 log::warn("Both BT App and UpdateMetadata not received for call,"
                           " Don't send reconfigurationComplete to BT HAL now");
+                /* A Start request issued by Audio HAL before the call is still pending for the
+                 * previous context. Audio HAL stays blocked on it and can't deliver the call
+                 * metadata we are waiting for, so fail it and let Audio HAL retry for the call.
+                 */
+                if (audio_sender_state_ == AudioState::READY_TO_START ||
+                    audio_receiver_state_ == AudioState::READY_TO_START) {
+                  log::warn("Cancel pending Audio HAL request issued before call reconfiguration");
+                  CancelStreamingRequest();
+                }
               }
             } else {
               log::warn("Wait for ases streaming notification from remote,"

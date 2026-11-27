@@ -285,7 +285,11 @@ bool A2DP_VendorCodecEqualsLdac(const uint8_t* p_codec_info_a, const uint8_t* p_
 
 int A2dpCodecConfigLdacBase::getTrackBitRate() const {
   int samplerate = A2DP_GetTrackSampleRate(ota_codec_config_.data());
-  return A2DP_VendorGetBitRateRangeLdac(codec_config_.codec_specific_1, samplerate).max_bitrate;
+  auto range = A2DP_VendorGetBitRateRangeLdac(codec_config_.codec_specific_1, samplerate);
+  // HCI Flow Specification uses zero peak bandwidth to enable LDAC ABR.
+  // The HAL's adaptive bitrate ceiling is not a fixed track bitrate.
+  log::debug("min_bitrate: {}, max_bitrate: {}", range.min_bitrate, range.max_bitrate);
+  return range.min_bitrate == range.max_bitrate ? range.max_bitrate : 0;
 }
 
 A2dpBitrateRange A2DP_VendorGetBitRateRangeLdac(int64_t codec_specific_1, int sample_rate_hz) {

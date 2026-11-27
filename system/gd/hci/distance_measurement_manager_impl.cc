@@ -675,8 +675,12 @@ struct DistanceMeasurementManagerImpl::impl : bluetooth::hal::RangingHalCallback
     it->second.address = cs_remote_address;
     if (it->second.used_config_id == kInvalidConfigId) {
       uint8_t config_id;
-      if (get_free_config_id(connection_handle, config_id)) {
-        it->second.requesting_config_id = config_id;
+      // Check if security-level-based config exists
+      if (set_cs_params_.find(connection_handle) != set_cs_params_.end() &&
+          !set_cs_params_[connection_handle].cs_conf_settings.empty()) {
+        config_id = set_cs_params_[connection_handle].cs_conf_settings[0].config_id;
+      } else if (get_free_config_id(connection_handle, config_id)) {
+        // Use free config_id if no security-level config
       } else {
         log::error("No config id available, stop");
         distance_measurement_callbacks_->OnDistanceMeasurementStopped(
@@ -685,6 +689,7 @@ struct DistanceMeasurementManagerImpl::impl : bluetooth::hal::RangingHalCallback
                                        ChannelSoundingStopReason::REASON_CONFIG_ID_RUN_OUT);
         return false;
       }
+      it->second.requesting_config_id = config_id;
     }
     // make sure the repeating_alarm is initialized.
     if (it->second.procedure_schedule_guard_alarm == nullptr) {
@@ -2466,17 +2471,32 @@ struct DistanceMeasurementManagerImpl::impl : bluetooth::hal::RangingHalCallback
 
     if (live_tracker->local_start) {
       bool should_schedule_procedure_enable = false;
+      bool all_procedures_completed = false;
       if (live_tracker->n_procedure_count > 1 &&
           procedure_done_status == CsProcedureDoneStatus::ALL_RESULTS_COMPLETE &&
           ++live_tracker->procedure_counting_after_enable == live_tracker->n_procedure_count) {
         should_schedule_procedure_enable = true;
+        all_procedures_completed = true;
         log::debug("enable procedure after finishing the last procedure");
       }
 
       if (should_schedule_procedure_enable ||
           procedure_done_status == CsProcedureDoneStatus::ABORTED) {
         live_tracker->procedure_schedule_guard_alarm->Cancel();
-        send_le_cs_procedure_enable(connection_handle, Enable::ENABLED);
+
+        // When all procedures complete, always enforce 200ms delay before re-enabling
+        // to ensure proper timing gap between last subevent and procedure enable command
+        if (all_procedures_completed) {
+          log::info("Connection 0x{:04x}: All {} procedures completed, enforcing 200ms delay before re-enable",
+                    connection_handle, live_tracker->n_procedure_count);
+          live_tracker->procedure_schedule_guard_alarm->Schedule(
+              common::Bind(&impl::send_le_cs_procedure_enable, common::Unretained(this),
+                           connection_handle, Enable::ENABLED),
+              std::chrono::milliseconds(200));
+        } else {
+          // For aborted procedures, send immediately
+          send_le_cs_procedure_enable(connection_handle, Enable::ENABLED);
+        }
       }
     }
     ProcedureAbortReason procedure_abort_reason =

@@ -216,6 +216,11 @@ void gatt_add_pending_multi_notif(tGATT_TCB* p_tcb, std::vector<tGATT_VALUE>* p_
  *
  ******************************************************************************/
 tGATTS_SRV_CHG* gatt_add_srv_chg_clt(tGATTS_SRV_CHG* p_srv_chg) {
+  if (gatt_cb.srv_chg_clt_q == nullptr) {
+    log::warn("srv chg client queue is not available, GATT freed");
+    return nullptr;
+  }
+
   tGATTS_SRV_CHG* p_buf = (tGATTS_SRV_CHG*)osi_malloc(sizeof(tGATTS_SRV_CHG));
   log::verbose("enqueue a srv chg client");
 

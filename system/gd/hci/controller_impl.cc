@@ -162,7 +162,7 @@ struct ControllerImpl::impl {
 
     if (hdt_enabled && is_supported(OpCode::LE_SET_HDT_DEFAULT_PARAMETERS)) {
       uint8_t preferred_packet_format = static_cast<uint8_t>(osi_property_get_int32(
-              "persist.qcom.bluetoooth.hdt.preferred_packet_format",
+              "persist.qcom.bluetooth.hdt.preferred_packet_format",
               kDefaultPreferredPacketFormat));
       log::info("HDT preferred packet format: {}", preferred_packet_format);
       hci_->EnqueueCommand(
@@ -1307,6 +1307,7 @@ struct ControllerImpl::impl {
       OP_CODE_MAPPING(LE_WRITE_SUGGESTED_DEFAULT_DATA_LENGTH_V2)
       OP_CODE_MAPPING(LE_SET_CIG_PARAMETERS_V2)
       OP_CODE_MAPPING(LE_SET_HDT_PARAMETERS_TEST)
+      OP_CODE_MAPPING(LE_SET_CIG_PARAMETERS_TEST_V2)
 
       // deprecated
       case OpCode::ADD_SCO_CONNECTION:
