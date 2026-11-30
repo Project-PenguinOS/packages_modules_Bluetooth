@@ -273,7 +273,15 @@ void Device::VendorPacketHandler(uint8_t label, std::shared_ptr<VendorPacket> pk
       case CommandPdu::SET_ABSOLUTE_VOLUME: {
         active_labels_.erase(label);
 
+        if (!set_vol_cmd_in_progress_ || label != set_vol_label_) {
+          // The command with this label already timed out and its volume was
+          // resent or superseded; the newer command will report its own result.
+          log::warn("{}: Ignoring stale SetAbsoluteVolume response, label={}", address_, label);
+          return;
+        }
         set_vol_cmd_in_progress_ = false;
+        set_vol_label_ = MAX_TRANSACTION_LABEL;
+        set_vol_retried_ = false;
         std::optional<int8_t> pending = pending_volume_;
         pending_volume_.reset();
 
@@ -821,12 +829,20 @@ void Device::SetVolume(int8_t volume) {
     return;
   }
 
+  SendSetAbsoluteVolume(volume);
+}
+
+void Device::SendSetAbsoluteVolume(int8_t volume) {
   set_vol_cmd_in_progress_ = true;
+  set_vol_requested_ = volume;
 
   auto request = SetAbsoluteVolumeRequestBuilder::MakeBuilder(volume);
 
+  // Start after the previous volume label so a late response to a command
+  // that timed out cannot be mistaken for the response to this one.
   uint8_t label = MAX_TRANSACTION_LABEL;
-  for (uint8_t i = 0; i < MAX_TRANSACTION_LABEL; i++) {
+  for (uint8_t n = 1; n <= MAX_TRANSACTION_LABEL; n++) {
+    uint8_t i = (last_set_vol_label_ + n) % MAX_TRANSACTION_LABEL;
     if (active_labels_.find(i) == active_labels_.end()) {
       active_labels_.insert(i);
       label = i;
@@ -838,6 +854,8 @@ void Device::SetVolume(int8_t volume) {
     log::fatal("{}: Abandon all hope, something went catastrophically wrong",
                address_);
   }
+  set_vol_label_ = label;
+  last_set_vol_label_ = label;
   send_message_cb_.Run(label, false, std::move(request));
 
   if (stack_config_get_interface()->get_pts_avrcp_test()) {
@@ -2348,6 +2366,37 @@ void Device::HandleAddressedPlayerUpdate() {
                                                   addr_player_changed_.second, false));
 }
 
+void Device::CommandTimeout(uint8_t label) {
+  if (!set_vol_cmd_in_progress_ || label != set_vol_label_) {
+    return;
+  }
+
+  // Without this the in-progress flag stays set until disconnect and every
+  // later volume change is only queued, so the remote never hears it again.
+  active_labels_.erase(label);
+  set_vol_cmd_in_progress_ = false;
+  set_vol_label_ = MAX_TRANSACTION_LABEL;
+
+  std::optional<int8_t> pending = pending_volume_;
+  pending_volume_.reset();
+
+  if (pending.has_value()) {
+    log::warn("{}: SetAbsoluteVolume timed out, sending pending volume {}", address_,
+              (int)pending.value());
+    set_vol_retried_ = false;
+    SetVolume(pending.value());
+  } else if (!set_vol_retried_) {
+    log::warn("{}: SetAbsoluteVolume timed out, retrying volume {}", address_,
+              (int)set_vol_requested_);
+    set_vol_retried_ = true;
+    SendSetAbsoluteVolume(set_vol_requested_);
+  } else {
+    log::warn("{}: SetAbsoluteVolume timed out again, giving up on volume {}", address_,
+              (int)set_vol_requested_);
+    set_vol_retried_ = false;
+  }
+}
+
 void Device::DeviceDisconnected() {
   log::info("{} : Device was disconnected", address_);
   play_pos_update_cb_.Cancel();
@@ -2363,6 +2412,8 @@ void Device::DeviceDisconnected() {
   uids_changed_ = Notification(false, 0);
 
   set_vol_cmd_in_progress_ = false;
+  set_vol_label_ = MAX_TRANSACTION_LABEL;
+  set_vol_retried_ = false;
   pending_volume_.reset();
 
   // TODO (apanicke): Once the interfaces are set in the Device construction,

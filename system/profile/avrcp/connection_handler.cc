@@ -428,6 +428,14 @@ void ConnectionHandler::InitiatorControlCb(uint8_t handle, uint8_t event, uint16
     case AVRC_BROWSE_CLOSE_IND_EVT:
       log::info("Browse Close Event");
       break;
+    case AVRC_CMD_TIMEOUT_EVT: {
+      // For a timeout the result carries the label of the unanswered command.
+      std::lock_guard<std::recursive_mutex> lock(device_map_lock);
+      auto device = device_map_.find(handle);
+      if (device != device_map_.end()) {
+        device->second->CommandTimeout(static_cast<uint8_t>(result));
+      }
+    } break;
     default:
       log::error("Unknown AVRCP Control event");
       break;
@@ -457,7 +465,7 @@ void ConnectionHandler::AcceptorControlCb(uint8_t handle, uint8_t event, uint16_
           device_map_.erase(handle);
         }
         avrc_->Close(handle);
-        AvrcpConnect(false, RawAddress::kAny);
+        AvrcpConnect(false, RawAddress::kAny, (uint8_t*)&acceptor_arcp_handle);
         return;
       }
       auto&& callback = base::BindRepeating(&ConnectionHandler::SendMessage,
@@ -504,8 +512,9 @@ void ConnectionHandler::AcceptorControlCb(uint8_t handle, uint8_t event, uint16_
         DisconnectDevice(*peer_addr);
       }
       // Open for the next incoming connection. The handle will not be the same
-      // as this one which will be closed when the device is disconnected.
-      AvrcpConnect(false, RawAddress::kAny);
+      // as this one which will be closed when the device is disconnected, so
+      // CleanUp() must close the new listening handle rather than this one.
+      AvrcpConnect(false, RawAddress::kAny, (uint8_t*)&acceptor_arcp_handle);
 
       // Check peer audio role: src or sink and connect A2DP after 3 seconds
       SdpLookupAudioRole(handle);
@@ -544,6 +553,14 @@ void ConnectionHandler::AcceptorControlCb(uint8_t handle, uint8_t event, uint16_
     case AVRC_BROWSE_CLOSE_IND_EVT:
       log::info("Browse Close Event");
       break;
+    case AVRC_CMD_TIMEOUT_EVT: {
+      // For a timeout the result carries the label of the unanswered command.
+      std::lock_guard<std::recursive_mutex> lock(device_map_lock);
+      auto device = device_map_.find(handle);
+      if (device != device_map_.end()) {
+        device->second->CommandTimeout(static_cast<uint8_t>(result));
+      }
+    } break;
     default:
       log::error("Unknown AVRCP Control event");
       break;

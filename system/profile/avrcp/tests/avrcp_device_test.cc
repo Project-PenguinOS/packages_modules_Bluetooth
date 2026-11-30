@@ -30,7 +30,10 @@
 #include "btif/include/btif_av.h"
 #include "btif/include/btif_hf.h"
 #include "device.h"
+#include "btcore/include/module.h"
+#include "device/include/interop.h"
 #include "internal_include/stack_config.h"
+#include "storage/config_keys.h"
 #include "stack/include/avrc_defs.h"
 #include "tests/avrcp/avrcp_test_packets.h"
 #include "tests/packet_test_helper.h"
@@ -44,10 +47,25 @@ bool LeAudioClient::IsLeAudioClientRunning() { return false; }
 bool LeAudioClient::IsLeAudioClientInIdle(void) { return true; }
 bool LeAudioBroadcaster::IsLeAudioBroadcasterRunning() { return false; }
 LeAudioBroadcaster* LeAudioBroadcaster::Get(void) { return nullptr; }
-size_t btif_config_get_bin_length(const std::string& section,
-                                   const std::string& key) { return 0; }
-bool btif_config_get_bin(const std::string& section, const std::string& key,
-                          uint8_t* value, size_t* length) { return true; }
+// The peer is an AVRCP 1.6 controller that supports cover art.
+static bool is_cached_avrcp_key(const std::string& key) {
+  return key == BTIF_STORAGE_KEY_AVRCP_CONTROLLER_VERSION ||
+         key == BTIF_STORAGE_KEY_AV_REM_CTRL_FEATURES;
+}
+size_t btif_config_get_bin_length(const std::string& /*section*/, const std::string& key) {
+  return is_cached_avrcp_key(key) ? sizeof(uint16_t) : 0;
+}
+bool btif_config_get_bin(const std::string& /*section*/, const std::string& key, uint8_t* value,
+                         size_t* length) {
+  if (!is_cached_avrcp_key(key) || *length < sizeof(uint16_t)) {
+    return false;
+  }
+  uint16_t v = key == BTIF_STORAGE_KEY_AVRCP_CONTROLLER_VERSION ? AVRC_REV_1_6 : AVRCP_FEAT_CA_BIT;
+  memcpy(value, &v, sizeof(v));
+  *length = sizeof(v);
+  return true;
+}
+extern module_t interop_module;
 
 namespace bluetooth {
 namespace avrcp {
@@ -253,10 +271,12 @@ TEST_F(AvrcpDeviceTest, playStatusTest) {
   PlayStatus status1 = {0x1234, 0x5678, PlayState::PLAYING};
   PlayStatus status2 = {0x1234, 0x5678, PlayState::STOPPED};
 
+  // HandlePlayStatusUpdate() queries the play status twice: once to restart a
+  // remotely suspended stream and once for the notification.
   EXPECT_CALL(interface, GetPlayStatus(_))
-          .Times(2)
+          .Times(3)
           .WillOnce(WithArg<0>([&](auto cb) { std::move(cb).Run(status1); }))
-          .WillOnce(WithArg<0>([&](auto cb) { std::move(cb).Run(status2); }));
+          .WillRepeatedly(WithArg<0>([&](auto cb) { std::move(cb).Run(status2); }));
 
   // Pretend the device is active
   EXPECT_CALL(a2dp_interface, active_peer()).WillRepeatedly(Return(test_device->GetAddress()));
@@ -379,9 +399,13 @@ TEST_F(AvrcpDeviceTest, playStatusChangedBeforeInterimTest) {
   MediaInterface::PlayStatusCallback interim_cb;
   MediaInterface::PlayStatusCallback changed_cb;
 
+  // Each HandlePlayStatusUpdate() first queries the play status to restart a
+  // remotely suspended stream; that query is not part of the notification.
   EXPECT_CALL(interface, GetPlayStatus(_))
-          .Times(2)
+          .Times(4)
           .WillOnce(WithArg<0>([&](auto cb) { interim_cb = std::move(cb); }))
+          .WillOnce(::testing::Return())
+          .WillOnce(::testing::Return())
           .WillOnce(WithArg<0>([&](auto cb) { changed_cb = std::move(cb); }));
 
   // Test that the changed response doesn't get sent before the interim
@@ -534,11 +558,11 @@ TEST_F(AvrcpDeviceTest, addressPlayerChangedBeforeInterim) {
   auto changed_response =
           RegisterNotificationResponseBuilder::MakeAddressedPlayerBuilder(false, 0, 0);
   EXPECT_CALL(response_cb, Call(1, false, matchPacket(std::move(changed_response)))).Times(1);
-  // TODO (apanicke): Remove this expectation once b/110957802 is fixed and
-  // we don't try to reject notifications that aren't registered.
+  // Pending notifications are only rejected on an addressed player change
+  // when persist.vendor.bt.a2dp.pts_enable is set.
   auto rejected_response = RejectBuilder::MakeBuilder(CommandPdu::REGISTER_NOTIFICATION,
                                                       Status::ADDRESSED_PLAYER_CHANGED);
-  EXPECT_CALL(response_cb, Call(_, false, matchPacket(std::move(rejected_response)))).Times(5);
+  EXPECT_CALL(response_cb, Call(_, false, matchPacket(std::move(rejected_response)))).Times(0);
 
   // Send the registration packet
   auto request =
@@ -1267,6 +1291,8 @@ TEST_F(AvrcpDeviceTest, volumeChangedNonActiveTest) {
 }
 
 TEST_F(AvrcpDeviceTest, volumeRejectedTest) {
+  // A rejected registration adds the device to the dynamic interop database.
+  interop_module.init();
   MockMediaInterface interface;
   NiceMock<MockA2dpInterface> a2dp_interface;
   MockVolumeInterface vol_interface;
@@ -1281,6 +1307,9 @@ TEST_F(AvrcpDeviceTest, volumeRejectedTest) {
   SendMessage(1, response);
 
   EXPECT_CALL(response_cb, Call(_, _, _)).Times(0);
+
+  interop_database_clear();
+  interop_module.clean_up();
 }
 
 TEST_F(AvrcpDeviceTest, setVolumeOnceTest) {
@@ -1315,28 +1344,106 @@ TEST_F(AvrcpDeviceTest, setVolumeSendsNewestRequestWhenResponseRepeatsLevel) {
   NiceMock<MockVolumeInterface> vol_interface;
   test_device->RegisterInterfaces(&interface, &a2dp_interface, &vol_interface, nullptr);
   EXPECT_CALL(a2dp_interface, active_peer()).WillRepeatedly(Return(test_device->GetAddress()));
+  uint8_t label = 0;
   auto respond = [&](uint8_t volume) {
     auto response = SetAbsoluteVolumeResponseBuilder::MakeBuilder(volume);
     auto packet = TestAvrcpPacket::Make();
     response->Serialize(packet);
-    SendMessage(0, packet);
+    SendMessage(label, packet);
   };
 
   EXPECT_CALL(response_cb,
               Call(_, false, matchPacket(SetAbsoluteVolumeRequestBuilder::MakeBuilder(0x48))))
-          .Times(1);
+          .WillOnce(SaveArg<0>(&label));
   test_device->SetVolume(0x48);
   respond(0x48);
 
   EXPECT_CALL(response_cb,
               Call(_, false, matchPacket(SetAbsoluteVolumeRequestBuilder::MakeBuilder(0x20))))
-          .Times(1);
+          .WillOnce(SaveArg<0>(&label));
   EXPECT_CALL(response_cb,
               Call(_, false, matchPacket(SetAbsoluteVolumeRequestBuilder::MakeBuilder(0x00))))
           .Times(1);
   test_device->SetVolume(0x20);
   test_device->SetVolume(0x00);
   respond(0x48);
+}
+
+TEST_F(AvrcpDeviceTest, setVolumeTimeoutSendsPendingVolume) {
+  uint8_t label = MAX_TRANSACTION_LABEL;
+  EXPECT_CALL(response_cb,
+              Call(_, false, matchPacket(SetAbsoluteVolumeRequestBuilder::MakeBuilder(0x48))))
+          .WillOnce(SaveArg<0>(&label));
+  test_device->SetVolume(0x48);
+  test_device->SetVolume(0x30);
+
+  // The remote never answers: the queued volume must still go out.
+  EXPECT_CALL(response_cb,
+              Call(_, false, matchPacket(SetAbsoluteVolumeRequestBuilder::MakeBuilder(0x30))))
+          .Times(1);
+  test_device->CommandTimeout(label);
+}
+
+TEST_F(AvrcpDeviceTest, setVolumeTimeoutRetriesOnceThenUnblocks) {
+  std::vector<uint8_t> labels;
+  EXPECT_CALL(response_cb,
+              Call(_, false, matchPacket(SetAbsoluteVolumeRequestBuilder::MakeBuilder(0x48))))
+          .Times(2)
+          .WillRepeatedly([&](uint8_t l, bool, const AvrcpResponse&) { labels.push_back(l); });
+  test_device->SetVolume(0x48);
+  test_device->CommandTimeout(labels.back());
+  ASSERT_EQ(labels.size(), 2u);
+  EXPECT_NE(labels[0], labels[1]);
+  test_device->CommandTimeout(labels.back());
+
+  // A timeout for an unrelated label is ignored.
+  test_device->CommandTimeout(labels[0]);
+
+  EXPECT_CALL(response_cb,
+              Call(_, false, matchPacket(SetAbsoluteVolumeRequestBuilder::MakeBuilder(0x20))))
+          .Times(1);
+  test_device->SetVolume(0x20);
+}
+
+TEST_F(AvrcpDeviceTest, setVolumeIgnoresLateResponseAfterTimeout) {
+  MockMediaInterface interface;
+  NiceMock<MockA2dpInterface> a2dp_interface;
+  NiceMock<MockVolumeInterface> vol_interface;
+  test_device->RegisterInterfaces(&interface, &a2dp_interface, &vol_interface, nullptr);
+  EXPECT_CALL(a2dp_interface, active_peer()).WillRepeatedly(Return(test_device->GetAddress()));
+
+  uint8_t first = MAX_TRANSACTION_LABEL;
+  uint8_t second = MAX_TRANSACTION_LABEL;
+  EXPECT_CALL(response_cb,
+              Call(_, false, matchPacket(SetAbsoluteVolumeRequestBuilder::MakeBuilder(0x48))))
+          .WillOnce(SaveArg<0>(&first));
+  EXPECT_CALL(response_cb,
+              Call(_, false, matchPacket(SetAbsoluteVolumeRequestBuilder::MakeBuilder(0x30))))
+          .WillOnce(SaveArg<0>(&second));
+  test_device->SetVolume(0x48);
+  test_device->SetVolume(0x30);
+  test_device->CommandTimeout(first);
+  ASSERT_NE(first, second);
+
+  // The late answer to the first command must neither move the system volume
+  // nor finish the command that is now in flight.
+  EXPECT_CALL(vol_interface, SetVolume(_)).Times(0);
+  auto late = SetAbsoluteVolumeResponseBuilder::MakeBuilder(0x48);
+  auto packet = TestAvrcpPacket::Make();
+  late->Serialize(packet);
+  SendMessage(first, packet);
+
+  // Still in flight, so this one is only queued.
+  test_device->SetVolume(0x10);
+  Mock::VerifyAndClearExpectations(&response_cb);
+
+  EXPECT_CALL(response_cb,
+              Call(_, false, matchPacket(SetAbsoluteVolumeRequestBuilder::MakeBuilder(0x10))))
+          .Times(1);
+  auto answer = SetAbsoluteVolumeResponseBuilder::MakeBuilder(0x30);
+  auto packet2 = TestAvrcpPacket::Make();
+  answer->Serialize(packet2);
+  SendMessage(second, packet2);
 }
 
 TEST_F(AvrcpDeviceTest, playPushedActiveDeviceTest) {
@@ -1459,17 +1566,60 @@ TEST_F(AvrcpDeviceTest, mediaKeyActiveDeviceTest) {
   // Pretend the device is active
   EXPECT_CALL(a2dp_interface, active_peer()).WillRepeatedly(Return(test_device->GetAddress()));
 
+  PlayStatus status = {0x1234, 0x5678, PlayState::PAUSED};
+  EXPECT_CALL(interface, GetPlayStatus(_)).WillRepeatedly(WithArg<0>([&](auto cb) {
+    std::move(cb).Run(status);
+  }));
+
+  auto play_pushed = PassThroughPacketBuilder::MakeBuilder(false, true, AVRC_ID_PLAY);
+  auto play_pushed_response = PassThroughPacketBuilder::MakeBuilder(true, true, AVRC_ID_PLAY);
+  EXPECT_CALL(response_cb, Call(_, false, matchPacket(std::move(play_pushed_response)))).Times(1);
   auto play_released = PassThroughPacketBuilder::MakeBuilder(false, false, AVRC_ID_PLAY);
   auto play_released_response = PassThroughPacketBuilder::MakeBuilder(true, false, AVRC_ID_PLAY);
   EXPECT_CALL(response_cb, Call(_, false, matchPacket(std::move(play_released_response)))).Times(1);
 
-  EXPECT_CALL(interface, GetPlayStatus(_)).Times(0);
+  {
+    ::testing::InSequence s;
+    EXPECT_CALL(interface, SendKeyEvent(RawAddress::kAny, AVRC_ID_PLAY, KeyState::PUSHED))
+            .Times(1);
+    EXPECT_CALL(interface, SendKeyEvent(RawAddress::kAny, AVRC_ID_PLAY, KeyState::RELEASED))
+            .Times(1);
+  }
 
-  EXPECT_CALL(interface, SendKeyEvent(RawAddress::kAny, AVRC_ID_PLAY, KeyState::RELEASED)).Times(1);
+  auto play_pushed_pkt = TestAvrcpPacket::Make();
+  play_pushed->Serialize(play_pushed_pkt);
+  SendMessage(1, play_pushed_pkt);
 
   auto play_released_pkt = TestAvrcpPacket::Make();
   play_released->Serialize(play_released_pkt);
+  SendMessage(1, play_released_pkt);
+}
 
+TEST_F(AvrcpDeviceTest, mediaKeyReleaseWithoutPushSendsPlay) {
+  MockMediaInterface interface;
+  NiceMock<MockA2dpInterface> a2dp_interface;
+  MockVolumeInterface vol_interface;
+
+  test_device->RegisterInterfaces(&interface, &a2dp_interface, &vol_interface, nullptr);
+
+  // Pretend the device is active
+  EXPECT_CALL(a2dp_interface, active_peer()).WillRepeatedly(Return(test_device->GetAddress()));
+
+  auto play_released = PassThroughPacketBuilder::MakeBuilder(false, false, AVRC_ID_PLAY);
+  auto play_released_response = PassThroughPacketBuilder::MakeBuilder(true, false, AVRC_ID_PLAY);
+  EXPECT_CALL(response_cb, Call(_, false, matchPacket(std::move(play_released_response)))).Times(1);
+
+  // Some remotes only send the release: it is treated as a play press.
+  PlayStatus status = {0x1234, 0x5678, PlayState::PAUSED};
+  EXPECT_CALL(interface, GetPlayStatus(_)).Times(1).WillOnce(WithArg<0>([&](auto cb) {
+    std::move(cb).Run(status);
+  }));
+  EXPECT_CALL(interface, SendKeyEvent(RawAddress::kAny, AVRC_ID_PLAY, KeyState::PUSHED)).Times(1);
+  EXPECT_CALL(interface, SendKeyEvent(RawAddress::kAny, AVRC_ID_PLAY, KeyState::RELEASED))
+          .Times(0);
+
+  auto play_released_pkt = TestAvrcpPacket::Make();
+  play_released->Serialize(play_released_pkt);
   SendMessage(1, play_released_pkt);
 }
 
@@ -1483,18 +1633,29 @@ TEST_F(AvrcpDeviceTest, mediaKeyInactiveDeviceTest) {
   // Pretend the device is not active
   EXPECT_CALL(a2dp_interface, active_peer()).WillRepeatedly(Return(RawAddress::kEmpty));
 
+  PlayStatus status = {0x1234, 0x5678, PlayState::PAUSED};
+  EXPECT_CALL(interface, GetPlayStatus(_)).WillRepeatedly(WithArg<0>([&](auto cb) {
+    std::move(cb).Run(status);
+  }));
+  // The play press makes the device active instead of forwarding the key.
+  EXPECT_CALL(interface, SetActiveDevice(test_device->GetAddress())).Times(1);
+
+  auto play_pushed = PassThroughPacketBuilder::MakeBuilder(false, true, AVRC_ID_PLAY);
+  auto play_pushed_response = PassThroughPacketBuilder::MakeBuilder(true, true, AVRC_ID_PLAY);
+  EXPECT_CALL(response_cb, Call(_, false, matchPacket(std::move(play_pushed_response)))).Times(1);
   auto play_released = PassThroughPacketBuilder::MakeBuilder(false, false, AVRC_ID_PLAY);
   auto play_released_response = PassThroughPacketBuilder::MakeBuilder(true, false, AVRC_ID_PLAY);
   EXPECT_CALL(response_cb, Call(_, false, matchPacket(std::move(play_released_response)))).Times(1);
 
-  EXPECT_CALL(interface, GetPlayStatus(_)).Times(0);
+  // Expect that the key events wont be sent to the media interface
+  EXPECT_CALL(interface, SendKeyEvent(_, _, _)).Times(0);
 
-  // Expect that the key event wont be sent to the media interface
-  EXPECT_CALL(interface, SendKeyEvent(RawAddress::kAny, AVRC_ID_PLAY, KeyState::RELEASED)).Times(0);
+  auto play_pushed_pkt = TestAvrcpPacket::Make();
+  play_pushed->Serialize(play_pushed_pkt);
+  SendMessage(1, play_pushed_pkt);
 
   auto play_released_pkt = TestAvrcpPacket::Make();
   play_released->Serialize(play_released_pkt);
-
   SendMessage(1, play_released_pkt);
 }
 

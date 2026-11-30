@@ -572,10 +572,9 @@ TEST_F(AvrcpConnectionHandlerTest, connectionCollisionTest) {
 
   connection_handler_->ConnectDevice(RawAddress::kAny);
 
-  // Set an Expectations that SDP search will be performed again but will fail
-  EXPECT_CALL(mock_avrcp_, FindService(_, _, _, _))
-          .Times(1)
-          .WillOnce(DoAll(SaveArg<3>(&sdp_cb), Return(1)));
+  // Set an Expectations that SDP search will be performed again but will fail.
+  // Keep the outgoing lookup's callback: the failed lookup frees its database.
+  EXPECT_CALL(mock_avrcp_, FindService(_, _, _, _)).Times(1).WillOnce(Return(1));
 
   // Set an expectation that the incoming connection will be closed
   EXPECT_CALL(mock_avrcp_, Close(1));
