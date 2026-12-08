@@ -1254,7 +1254,8 @@ void bta_ag_at_hfp_cback(tBTA_AG_SCB* p_scb, uint16_t cmd, uint8_t arg_type, cha
       }
       log::verbose("BRSF HF: 0x{:x}, phone: 0x{:x}", p_scb->peer_features, p_scb->masked_features);
 
-      if (bta_is_hf_client_device_connected()) {
+      if (osi_property_get_bool("persist.vendor.qcom.bluetooth.dual_sco_enabled", false)
+          && bta_is_hf_client_device_connected()) {
         if (p_scb->peer_features & BTA_AG_PEER_FEAT_CODEC) {
            log::verbose("codec negotiation is supported. will update AT+BAC during  BAC parsing");
         } else {
@@ -1389,7 +1390,8 @@ void bta_ag_at_hfp_cback(tBTA_AG_SCB* p_scb, uint16_t cmd, uint8_t arg_type, cha
         p_scb->peer_codecs = bta_ag_parse_bac(p_arg, p_end);
         log::verbose("supported codecs are={}", p_scb->peer_codecs);
         remote_supported_codecs(p_scb->peer_codecs);
-        if (bta_is_hf_client_device_connected()) {
+        if (osi_property_get_bool("persist.vendor.qcom.bluetooth.dual_sco_enabled", false)
+            && bta_is_hf_client_device_connected()) {
            update_remote_codecs(p_scb->peer_codecs);
         }
         p_scb->codec_updated = true;
@@ -1901,6 +1903,14 @@ static void bta_ag_hfp_result(tBTA_AG_SCB* p_scb, const tBTA_AG_API_RESULT& resu
            (com_android_bluetooth_flags_call_end_codec_negotiation() &&
             bta_ag_sco_is_codec_negotiating(p_scb))) &&
           !(p_scb->features & BTA_AG_FEAT_NOSCO)) {
+        if (bta_ag_sco_abort_remote_open(p_scb)) {
+          /* A remote-initiated SCO was waiting for Audio HAL acceptance. Once
+           * the call has ended, HAL may never complete that request, so there
+           * is no SCO close event to drain post_sco. Send call end now. */
+          bta_ag_send_call_inds(p_scb, result.result);
+          bta_sys_sco_unuse(BTA_ID_AG, p_scb->app_id, p_scb->peer_addr);
+          break;
+        }
         p_scb->post_sco = BTA_AG_POST_SCO_CALL_END;
         if (!bta_ag_is_sco_managed_by_audio()) {
           bta_ag_sco_close(p_scb, tBTA_AG_DATA::kEmpty);

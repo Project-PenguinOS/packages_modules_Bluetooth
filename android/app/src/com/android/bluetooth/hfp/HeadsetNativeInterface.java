@@ -121,6 +121,18 @@ public class HeadsetNativeInterface extends NativeInterface<HeadsetNativeCallbac
     }
 
     /**
+     * Connect HFP audio (SCO) for the AG-Client dual-role path.
+     * Calls ConnectAgClientAudio() in btif_hf.cc directly,
+     * bypassing the dual-role check in ConnectAudio() to avoid re-entry.
+     *
+     * @param device target headset
+     * @return True on success, False on failure
+     */
+    boolean connectAgClientAudio(BluetoothDevice device) {
+        return connectAgClientAudioNative(getByteAddress(device));
+    }
+
+    /**
      * Disconnect HFP audio (SCO) from to headset
      *
      * @param device target headset
@@ -363,6 +375,8 @@ public class HeadsetNativeInterface extends NativeInterface<HeadsetNativeCallbac
     private native boolean disconnectHfpNative(byte[] address);
 
     private native boolean connectAudioNative(byte[] address);
+
+    private native boolean connectAgClientAudioNative(byte[] address);
 
     private native boolean disconnectAudioNative(byte[] address);
 

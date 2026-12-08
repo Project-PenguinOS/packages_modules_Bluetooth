@@ -652,6 +652,22 @@ void btm_pm_proc_mode_change(tHCI_STATUS hci_status, uint16_t hci_handle, tHCI_M
   log::info("Power mode switched from {}[{}] to {}[{}]", power_mode_state_text(old_state),
             old_state, power_mode_state_text(p_cb->state), p_cb->state);
 
+  /* This Mode Change resolves the outstanding power-mode command for this link.
+   * Normally the Command Status event arrives first and clears pm_pend_link, but
+   * some controllers emit the Mode Change event *before* the Command Status for
+   * the Exit Sniff command (and that trailing Command Status can even carry
+   * Command Disallowed because the link is already leaving sniff). If we leave
+   * pm_pend_link set, btm_pm_proc_cmd_status() would then treat the stale
+   * trailing status as a failure and revert p_cb->state back to the (now wrong)
+   * prev_state, desyncing host (SNIFF) from controller (ACTIVE). Clear the
+   * pending link here and realign prev_state so the trailing status is a no-op. */
+  if (hci_handle == pm_pend_link) {
+    log::info("Mode change resolved pending power-mode cmd for peer:{}; clearing pending link",
+              p_cb->bda_);
+    pm_pend_link = 0;
+    p_cb->prev_state = p_cb->state;
+  }
+
   if ((p_cb->state == BTM_PM_ST_ACTIVE) || (p_cb->state == BTM_PM_ST_SNIFF)) {
     l2c_OnHciModeChangeSendPendingPackets(p_cb->bda_);
   }

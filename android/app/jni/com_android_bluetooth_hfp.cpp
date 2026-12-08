@@ -60,6 +60,7 @@ static jmethodID method_onAtBind;
 static jmethodID method_onAtBiev;
 static jmethodID method_onAtBia;
 
+static jmethodID method_onConnectAgAudio;
 static bluetooth::headset::Interface* sBluetoothHfpInterface = nullptr;
 static std::shared_timed_mutex interface_mutex;
 
@@ -365,9 +366,35 @@ public:
                          uint64_t /* begin_ts */, uint64_t /* end_ts */,
                          const char* /* pkt_status_in_hex */,
                          const char* /* pkt_status_in_binary */) override {
-    log::error("Not implemented and shouldn't be called");
+        log::error("Not implemented and shouldn't be called");
   }
 };
+
+}  // namespace android
+
+/*
+ * Called on the JNI thread by btif_hf.cc when both AG and HF-Client profiles
+ * are simultaneously connected. Invokes HeadsetNativeCallback.onConnectAgAudio()
+ * which routes the SCO setup through BluetoothAgClientService.
+ * Defined at global scope (outside namespace android) to match the extern
+ * declaration in btif_hf.cc.
+ */
+void btif_hf_connect_ag_audio_jni(RawAddress bd_addr) {
+  using android::callbacks_mutex;
+  using android::mCallbacksObj;
+  using android::method_onConnectAgAudio;
+  std::shared_lock<std::shared_timed_mutex> lock(callbacks_mutex);
+  android::CallbackEnv sCallbackEnv(__func__);
+  if (!sCallbackEnv.valid() || !mCallbacksObj) {
+    log::error("btif_hf_connect_ag_audio_jni: invalid callback env or null callbacks obj");
+    return;
+  }
+  ScopedLocalRef<jbyteArray> addr =
+      android::addressToJByteArray(sCallbackEnv, bd_addr);
+  sCallbackEnv->CallVoidMethod(mCallbacksObj, method_onConnectAgAudio, addr.get());
+}
+
+namespace android {
 
 static void initializeNative(JNIEnv* env, jobject object, jint max_hf_clients,
                              jboolean inband_ringing_enabled) {
@@ -481,6 +508,27 @@ static jboolean connectAudioNative(JNIEnv* env, jobject /* object */, jbyteArray
   BtStatus status = sBluetoothHfpInterface->ConnectAudio(bd_addr, 0);
   if (!status) {
     log::error("Failed HF audio connection, status: {}", status);
+  }
+  return status ? JNI_TRUE : JNI_FALSE;
+}
+
+/*
+ * Called by HeadsetService.connectAgClientAudio() from BluetoothAgClientService.
+ * Routes directly to ConnectAgClientAudio() in btif_hf.cc, bypassing the
+ * dual-role check in ConnectAudio() to avoid an infinite loop.
+ */
+static jboolean connectAgClientAudioNative(JNIEnv* env, jobject /* object */,
+                                           jbyteArray address) {
+  std::shared_lock<std::shared_timed_mutex> lock(interface_mutex);
+  if (!sBluetoothHfpInterface) {
+    log::warn("sBluetoothHfpInterface is null");
+    return JNI_FALSE;
+  }
+  RawAddress bd_addr = addressFromJByteArray(env, address);
+  log::info("ConnectAgClientAudio device {}", bd_addr);
+  BtStatus status = sBluetoothHfpInterface->ConnectAgClientAudio(bd_addr);
+  if (!status) {
+    log::error("Failed ConnectAgClientAudio, status: {}", status);
   }
   return status ? JNI_TRUE : JNI_FALSE;
 }
@@ -811,6 +859,7 @@ int register_com_android_bluetooth_hfp(JNIEnv* env) {
           {"connectHfpNative", "([B)Z", (void*)connectHfpNative},
           {"disconnectHfpNative", "([B)Z", (void*)disconnectHfpNative},
           {"connectAudioNative", "([B)Z", (void*)connectAudioNative},
+          {"connectAgClientAudioNative", "([B)Z", (void*)connectAgClientAudioNative},
           {"disconnectAudioNative", "([B)Z", (void*)disconnectAudioNative},
           {"isNoiseReductionSupportedNative", "([B)Z", (void*)isNoiseReductionSupportedNative},
           {"isVoiceRecognitionSupportedNative", "([B)Z", (void*)isVoiceRecognitionSupportedNative},
@@ -863,6 +912,7 @@ int register_com_android_bluetooth_hfp(JNIEnv* env) {
           {"onATBind", "(Ljava/lang/String;[B)V", &method_onAtBind},
           {"onATBiev", "(II[B)V", &method_onAtBiev},
           {"onAtBia", "(ZZZZ[B)V", &method_onAtBia},
+          {"onConnectAgAudio", "([B)V", &method_onConnectAgAudio},
   };
   GET_JAVA_METHODS(env, "com/android/bluetooth/hfp/HeadsetNativeCallback", javaMethods);
 

@@ -36,6 +36,7 @@ import com.android.bluetooth.util.toTable
 import java.util.UUID
 
 private const val TAG = ScanUtil.TAG_PREFIX + "ScannerMap"
+private const val MAX_UNREGISTERED_APP_SCAN_STATS = 10
 
 /** List of our registered scanners. */
 class ScannerMap(
@@ -45,6 +46,7 @@ class ScannerMap(
 
     /** Internal map to keep track of logging information by app uid */
     private val appScanStatsMap = mutableMapOf<Int, AppScanStats>()
+    private val unregisteredAppScanStats = linkedMapOf<Int, String>()
     private val apps = ArrayDeque<ScannerApp>()
 
     fun addWithCallback(
@@ -123,6 +125,7 @@ class ScannerMap(
                 isInternal,
             )
         apps.add(app)
+        unregisteredAppScanStats.remove(source.uid)
         appScanStats.isRegistered = true
         return app
     }
@@ -139,14 +142,28 @@ class ScannerMap(
             if (predicate(app)) {
                 app.cleanup()
                 iterator.remove()
-                
+
                 // Evict the appScanStatsMap entry if this was the last scanner for this UID
                 val uid = app.uid
-                if (uid != null && apps.none { it.uid == uid }) {
+                val hasRegisteredScanner = apps.any { it.uid == uid && it.scannerId > 0 }
+                if (app.scannerId > 0 && !hasRegisteredScanner) {
+                    retainUnregisteredAppScanStats(uid, app.appScanStats)
+                }
+                if (apps.none { it.uid == uid }) {
                     appScanStatsMap.remove(uid)
+                } else {
+                    app.appScanStats.isRegistered = true
                 }
                 break
             }
+        }
+    }
+
+    private fun retainUnregisteredAppScanStats(uid: Int, appScanStats: AppScanStats) {
+        unregisteredAppScanStats.remove(uid)
+        unregisteredAppScanStats[uid] = appScanStats.dump(emptyList())
+        while (unregisteredAppScanStats.size > MAX_UNREGISTERED_APP_SCAN_STATS) {
+            unregisteredAppScanStats.remove(unregisteredAppScanStats.keys.first())
         }
     }
 
@@ -154,6 +171,7 @@ class ScannerMap(
         apps.forEach(ScannerApp::cleanup)
         apps.clear()
         appScanStatsMap.clear()
+        unregisteredAppScanStats.clear()
     }
 
     fun getAppScanStatsByUid(uid: Int): AppScanStats? = appScanStatsMap[uid]
@@ -195,10 +213,21 @@ class ScannerMap(
         sb.appendLine()
 
         sb.appendLine("LE Scanner Map:")
-        sb.appendLine("  Entries: ${appScanStatsMap.size}")
-        for (appScanStats in appScanStatsMap.values) {
-            val scannerApps = apps.filter { it.name == appScanStats.name }
-            sb.appendLine(appScanStats.dump(scannerApps).indent("  "))
+        val historicalEntryCount = unregisteredAppScanStats.keys.count { it !in appScanStatsMap }
+        sb.appendLine("  Entries: ${appScanStatsMap.size + historicalEntryCount}")
+        for ((uid, appScanStats) in appScanStatsMap) {
+            val scannerApps = apps.filter { it.uid == uid }
+            val historicalDump = unregisteredAppScanStats[uid]
+            if (historicalDump != null && scannerApps.none { it.scannerId > 0 }) {
+                sb.appendLine(historicalDump.indent("  "))
+            } else {
+                sb.appendLine(appScanStats.dump(scannerApps).indent("  "))
+            }
+        }
+        for ((uid, appScanStats) in unregisteredAppScanStats) {
+            if (uid !in appScanStatsMap) {
+                sb.appendLine(appScanStats.indent("  "))
+            }
         }
     }
 }
