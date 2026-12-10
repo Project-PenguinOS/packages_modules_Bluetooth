@@ -191,7 +191,7 @@ static const uint16_t bta_av_stream_evt_fail[] = {
         BTA_AV_AVDT_DELAY_RPT_CFM_EVT, /* AVDT_DELAY_REPORT_CFM_EVT */
 };
 
-static bool check_controller_support_offload_v2() {
+[[maybe_unused]] static bool check_controller_support_offload_v2() {
   tBTM_BLE_VSC_CB vsc_cb = {};
   BTM_BleGetVendorCapabilities(&vsc_cb);
   bool supports_a2dp_hw_offload_v2 = vsc_cb.a2dp_offload_v2_support;
@@ -3291,11 +3291,18 @@ static void bta_av_vendor_offload_start_v2(tBTA_AV_SCB* p_scb, A2dpCodecConfigEx
 }
 
 void bta_av_vendor_offload_stop() {
+#ifdef DISABLE_QTI_HOOKS
+  // TARGET_DISABLE_QTI_HOOKS: non-QTI controllers reject the QTI A2DP offload
+  // opcodes, always use the standard offload path
+  const bool use_qti_offload = false;
+#else
   bool is_a2dp_offload_codec_extensibility_enabled_ =
     osi_property_get_bool("persist.vendor.qcom.bluetooth.a2dp_offload_codec_extensibility", true);
+  const bool use_qti_offload = !check_controller_support_offload_v2() ||
+                               !is_a2dp_offload_codec_extensibility_enabled_;
+#endif
 
-  if (!check_controller_support_offload_v2() ||
-      !is_a2dp_offload_codec_extensibility_enabled_) {
+  if (use_qti_offload) {
     bta_qti_av_vendor_offload_stop();
     return;
   }
@@ -3521,11 +3528,18 @@ void bta_av_qti_offload_req(tBTA_AV_SCB* p_scb, tBTA_AV_DATA* p_data) {
 void bta_av_offload_req(tBTA_AV_SCB* p_scb, tBTA_AV_DATA* p_data) {
   tBTA_AV bta_av_data = {};
 
+#ifdef DISABLE_QTI_HOOKS
+  // TARGET_DISABLE_QTI_HOOKS: non-QTI controllers reject the QTI A2DP offload
+  // opcodes, always use the standard offload path
+  const bool use_qti_offload = false;
+#else
   bool is_a2dp_offload_codec_extensibility_enabled_ =
     osi_property_get_bool("persist.vendor.qcom.bluetooth.a2dp_offload_codec_extensibility", true);
+  const bool use_qti_offload = !check_controller_support_offload_v2() ||
+                               !is_a2dp_offload_codec_extensibility_enabled_;
+#endif
 
-  if (!check_controller_support_offload_v2() ||
-      !is_a2dp_offload_codec_extensibility_enabled_) {
+  if (use_qti_offload) {
     bta_av_qti_offload_req(p_scb, p_data);
     return;
   }

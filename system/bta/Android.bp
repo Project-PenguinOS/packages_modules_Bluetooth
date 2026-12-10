@@ -9,7 +9,10 @@ package {
 
 cc_defaults {
     name: "fluoride_bta_defaults",
-    defaults: ["fluoride_defaults"],
+    defaults: [
+        "disable_qti_hooks_defaults",
+        "fluoride_defaults",
+    ],
     local_include_dirs: [
         "dm",
         "hd",
